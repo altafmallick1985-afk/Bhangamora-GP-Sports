@@ -481,22 +481,22 @@ service cloud.firestore {
     }
 
     // -------------------------------------------------------------------------
-    // /admin_panel_lock/{lockId} — Admin-Only Salted Scrypt Password Hashes
-    // Non-listable; restricted strictly to documents 'default' (Admin Panel) and 'login' (Admin Console Login) for verified admins.
+    // /admin_panel_lock/{lockId} — Admin-Only Salted Password Hashes
+    // Non-listable; restricted strictly to documents 'panel', 'default', and 'login' for verified admins.
     // -------------------------------------------------------------------------
     match /admin_panel_lock/{lockId} {
-      allow get: if isVerified() && isValidId(lockId) && (lockId == 'default' || lockId == 'login') && isAdmin();
+      allow get: if isVerified() && isValidId(lockId) && (lockId == 'panel' || lockId == 'default' || lockId == 'login') && isAdmin();
       allow list: if false;
       allow create: if isVerified()
         && isValidId(lockId)
-        && (lockId == 'default' || lockId == 'login')
+        && (lockId == 'panel' || lockId == 'default' || lockId == 'login')
         && isValidAdminPanelLock(incoming())
         && incoming().updatedByUid == request.auth.uid
         && incoming().updatedAt == request.time
         && isAdmin();
       allow update: if isVerified()
         && isValidId(lockId)
-        && (lockId == 'default' || lockId == 'login')
+        && (lockId == 'panel' || lockId == 'default' || lockId == 'login')
         && isValidAdminPanelLock(incoming())
         && incoming().updatedByUid == request.auth.uid
         && incoming().updatedAt == request.time

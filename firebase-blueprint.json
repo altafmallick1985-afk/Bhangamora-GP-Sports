@@ -607,7 +607,7 @@
     },
     "/admin_panel_lock/{lockId}": {
       "schema": { "$ref": "#/entities/AdminPanelLock" },
-      "description": "Admin-only salted scrypt password hashes for Admin Panel ('default') and Admin Console password-only login ('login')."
+      "description": "Admin-only salted password hashes for Admin Panel ('panel' PBKDF2-SHA256, plus legacy 'default'/'login')."
     },
     "/chest_counters/{levelId}": {
       "schema": { "$ref": "#/entities/ChestCounter" },

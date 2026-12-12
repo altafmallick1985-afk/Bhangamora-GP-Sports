@@ -103,6 +103,12 @@ export function AdminPanelSection({
         requireCurrentPassword ? currentAdminPassword : undefined,
       );
       if (!result.ok) {
+        if (result.needsEnableProvider) {
+          setNeedsProviderEnable(true);
+        }
+        if (result.requiresRecentLogin) {
+          setRequireCurrentPassword(true);
+        }
         onFeedback({
           tone: 'error',
           text: result.error ?? 'Failed to save Admin Login Password.',
@@ -113,26 +119,11 @@ export function AdminPanelSection({
       setCurrentAdminPassword('');
       setAdminPassword('');
       setAdminConfirmPassword('');
-
-      if (result.needsEnableProvider) {
-        setNeedsProviderEnable(true);
-        onFeedback({
-          tone: 'success',
-          text: 'Admin Password saved for this browser. Enable Email/Password in Firebase Console once and click Save again so it also works on deployed mobile browsers.',
-        });
-      } else if (result.requiresRecentLogin) {
-        setRequireCurrentPassword(true);
-        onFeedback({
-          tone: 'success',
-          text: 'Password saved for this browser. Enter your Current Admin Password once to also sync across deployed mobile browsers.',
-        });
-      } else {
-        setRequireCurrentPassword(false);
-        onFeedback({
-          tone: 'success',
-          text: 'Admin Login Password saved! You can now sign in with only this password on any browser or deployed URL.',
-        });
-      }
+      setRequireCurrentPassword(false);
+      onFeedback({
+        tone: 'success',
+        text: 'Admin Login Password saved! You can now sign in with only this password on any browser or deployed URL.',
+      });
     } finally {
       setSavingAdminCreds(false);
     }
@@ -485,8 +476,8 @@ export function AdminPanelSection({
 
           <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
             <p className="text-xs text-slate-500">
-              Passwords are stored as salted cryptographic hashes and verified strictly on the
-              server.
+              Secured directly by Firebase Authentication — works across all browsers and deployed
+              URLs.
             </p>
             <button
               type="submit"
