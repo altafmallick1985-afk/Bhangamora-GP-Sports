@@ -607,7 +607,7 @@
     },
     "/admin_panel_lock/{lockId}": {
       "schema": { "$ref": "#/entities/AdminPanelLock" },
-      "description": "Admin-only salted scrypt password hash controlling unlock access to the Admin Panel tab."
+      "description": "Admin-only salted scrypt password hashes for Admin Panel ('default') and Admin Console password-only login ('login')."
     },
     "/chest_counters/{levelId}": {
       "schema": { "$ref": "#/entities/ChestCounter" },

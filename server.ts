@@ -13,6 +13,7 @@ const BOOTSTRAPPED_ADMIN_EMAIL = 'altafmallick1985@gmail.com';
 const FAILED_ATTEMPT_WINDOW_MS = 15 * 60 * 1000; // 15 minutes
 const MAX_FAILED_ATTEMPTS = 5;
 const PANEL_UNLOCK_TTL_MS = 30 * 60 * 1000; // 30 minutes
+const CONSOLE_UNLOCK_TTL_MS = 8 * 60 * 60 * 1000; // 8 hours
 
 const SESSION_SECRET =
   process.env.ADMIN_PANEL_SESSION_SECRET && process.env.ADMIN_PANEL_SESSION_SECRET.trim().length >= 16
@@ -60,6 +61,8 @@ interface ActiveUnlockSession {
 
 const failedAttemptsByUid = new Map<string, number[]>();
 const activeUnlockSessions = new Map<string, ActiveUnlockSession>();
+const failedConsoleAttemptsByUid = new Map<string, number[]>();
+const activeConsoleSessions = new Map<string, ActiveUnlockSession>();
 
 function pruneExpiredState(): void {
   const now = Date.now();
@@ -68,12 +71,25 @@ function pruneExpiredState(): void {
       activeUnlockSessions.delete(jti);
     }
   }
+  for (const [jti, sess] of activeConsoleSessions.entries()) {
+    if (sess.expiresAt <= now) {
+      activeConsoleSessions.delete(jti);
+    }
+  }
   for (const [uid, timestamps] of failedAttemptsByUid.entries()) {
     const recent = timestamps.filter((ts) => now - ts < FAILED_ATTEMPT_WINDOW_MS);
     if (recent.length === 0) {
       failedAttemptsByUid.delete(uid);
     } else {
       failedAttemptsByUid.set(uid, recent);
+    }
+  }
+  for (const [uid, timestamps] of failedConsoleAttemptsByUid.entries()) {
+    const recent = timestamps.filter((ts) => now - ts < FAILED_ATTEMPT_WINDOW_MS);
+    if (recent.length === 0) {
+      failedConsoleAttemptsByUid.delete(uid);
+    } else {
+      failedConsoleAttemptsByUid.set(uid, recent);
     }
   }
 }
@@ -101,20 +117,23 @@ function verifyPasswordAgainstEnv(password: string, envPassword: string): boolea
   return crypto.timingSafeEqual(a, b);
 }
 
-function getFirestoreLockDocPath(): string {
-  return `projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents/admin_panel_lock/default`;
+function getFirestoreLockDocPath(docId: 'default' | 'login' = 'default'): string {
+  return `projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents/admin_panel_lock/${docId}`;
 }
 
-function getFirestoreLockDocUrl(): string {
-  return `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseConfig.projectId)}/databases/${encodeURIComponent(firebaseConfig.firestoreDatabaseId)}/documents/admin_panel_lock/default`;
+function getFirestoreLockDocUrl(docId: 'default' | 'login' = 'default'): string {
+  return `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseConfig.projectId)}/databases/${encodeURIComponent(firebaseConfig.firestoreDatabaseId)}/documents/admin_panel_lock/${encodeURIComponent(docId)}`;
 }
 
 function getFirestoreCommitUrl(): string {
   return `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseConfig.projectId)}/databases/${encodeURIComponent(firebaseConfig.firestoreDatabaseId)}/documents:commit`;
 }
 
-async function readStoredLockHash(idToken: string): Promise<StoredLockHash | null> {
-  const res = await fetch(getFirestoreLockDocUrl(), {
+async function readStoredLockHash(
+  idToken: string,
+  docId: 'default' | 'login' = 'default',
+): Promise<StoredLockHash | null> {
+  const res = await fetch(getFirestoreLockDocUrl(docId), {
     method: 'GET',
     headers: { Authorization: `Bearer ${idToken}` },
   });
@@ -123,7 +142,7 @@ async function readStoredLockHash(idToken: string): Promise<StoredLockHash | nul
   }
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
-    throw new Error(`Could not read Admin Panel lock state (${res.status}): ${errText.slice(0, 140)}`);
+    throw new Error(`Could not read Admin lock state (${res.status}): ${errText.slice(0, 140)}`);
   }
   const data = (await res.json()) as {
     fields?: {
@@ -145,7 +164,9 @@ async function writeStoredLockHash(params: {
   salt: string;
   hash: string;
   mustNotExist: boolean;
+  docId?: 'default' | 'login';
 }): Promise<{ conflict: boolean }> {
+  const targetDocId = params.docId ?? 'default';
   const res = await fetch(getFirestoreCommitUrl(), {
     method: 'POST',
     headers: {
@@ -156,7 +177,7 @@ async function writeStoredLockHash(params: {
       writes: [
         {
           update: {
-            name: getFirestoreLockDocPath(),
+            name: getFirestoreLockDocPath(targetDocId),
             fields: {
               salt: { stringValue: params.salt },
               hash: { stringValue: params.hash },
@@ -180,7 +201,7 @@ async function writeStoredLockHash(params: {
   }
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
-    throw new Error(`Could not save Admin Panel password (${res.status}): ${errText.slice(0, 160)}`);
+    throw new Error(`Could not save Admin password (${res.status}): ${errText.slice(0, 160)}`);
   }
   return { conflict: false };
 }
@@ -194,6 +215,13 @@ function getBearerToken(req: Request): string | null {
 
 function getPanelTokenHeader(req: Request): string | null {
   const raw = req.headers['x-admin-panel-token'];
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  return trimmed.length > 0 && trimmed.length <= 512 ? trimmed : null;
+}
+
+function getConsoleTokenHeader(req: Request): string | null {
+  const raw = req.headers['x-admin-console-token'];
   if (typeof raw !== 'string') return null;
   const trimmed = raw.trim();
   return trimmed.length > 0 && trimmed.length <= 512 ? trimmed : null;
@@ -260,7 +288,11 @@ function signUnlockToken(payload: { jti: string; uid: string; exp: number }): st
   return `${body}.${sig}`;
 }
 
-function verifyUnlockToken(token: string | null, expectedUid: string): ActiveUnlockSession | null {
+function verifySessionToken(
+  token: string | null,
+  expectedUid: string,
+  store: Map<string, ActiveUnlockSession>,
+): ActiveUnlockSession | null {
   if (!token) return null;
   const parts = token.split('.');
   if (parts.length !== 2) return null;
@@ -292,7 +324,7 @@ function verifyUnlockToken(token: string | null, expectedUid: string): ActiveUnl
     if (parsed.uid !== expectedUid || parsed.exp <= Date.now()) {
       return null;
     }
-    const active = activeUnlockSessions.get(parsed.jti);
+    const active = store.get(parsed.jti);
     if (!active || active.uid !== expectedUid || active.expiresAt <= Date.now()) {
       return null;
     }
@@ -302,12 +334,28 @@ function verifyUnlockToken(token: string | null, expectedUid: string): ActiveUnl
   }
 }
 
+function verifyUnlockToken(token: string | null, expectedUid: string): ActiveUnlockSession | null {
+  return verifySessionToken(token, expectedUid, activeUnlockSessions);
+}
+
+function verifyConsoleToken(token: string | null, expectedUid: string): ActiveUnlockSession | null {
+  return verifySessionToken(token, expectedUid, activeConsoleSessions);
+}
+
 function issueUnlockSession(uid: string): { panelToken: string; expiresAt: number } {
   const jti = crypto.randomBytes(20).toString('hex');
   const expiresAt = Date.now() + PANEL_UNLOCK_TTL_MS;
   activeUnlockSessions.set(jti, { jti, uid, expiresAt });
   const panelToken = signUnlockToken({ jti, uid, exp: expiresAt });
   return { panelToken, expiresAt };
+}
+
+function issueConsoleSession(uid: string): { consoleToken: string; expiresAt: number } {
+  const jti = crypto.randomBytes(20).toString('hex');
+  const expiresAt = Date.now() + CONSOLE_UNLOCK_TTL_MS;
+  activeConsoleSessions.set(jti, { jti, uid, expiresAt });
+  const consoleToken = signUnlockToken({ jti, uid, exp: expiresAt });
+  return { consoleToken, expiresAt };
 }
 
 async function startServer(): Promise<void> {
@@ -561,6 +609,187 @@ async function startServer(): Promise<void> {
     const session = verifyUnlockToken(getPanelTokenHeader(req), caller.uid);
     if (session) {
       activeUnlockSessions.delete(session.jti);
+    }
+
+    res.json({ unlocked: false });
+  });
+
+  // ---------------------------------------------------------------------------
+  // Admin Console Password-Only Sign-In (/api/admin-console-auth/*)
+  // Once Admin sets the Admin Login Password inside Admin Panel, signing out
+  // locks the Admin Console so subsequent logins require ONLY this password.
+  // ---------------------------------------------------------------------------
+  app.use('/api/admin-console-auth', (_req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    next();
+  });
+
+  app.get('/api/admin-console-auth/status', async (req: Request, res: Response) => {
+    const caller = await verifyFirebaseAdminCaller(req);
+    if (!caller) {
+      res.status(401).json({ error: 'Authorized admin verification required.' });
+      return;
+    }
+
+    pruneExpiredState();
+    const session = verifyConsoleToken(getConsoleTokenHeader(req), caller.uid);
+
+    try {
+      const stored = await readStoredLockHash(caller.idToken, 'login');
+      res.json({
+        passwordSet: stored !== null,
+        unlocked: Boolean(session),
+        expiresAt: session ? session.expiresAt : null,
+      });
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Unable to check Admin Login status.';
+      console.error('Admin console auth status error:', msg);
+      res.status(500).json({ error: 'Could not check Admin Login status. Please try again.' });
+    }
+  });
+
+  app.post('/api/admin-console-auth/set-password', async (req: Request, res: Response) => {
+    const caller = await verifyFirebaseAdminCaller(req);
+    if (!caller) {
+      res.status(401).json({ error: 'Authorized admin verification required.' });
+      return;
+    }
+
+    const body = req.body as { password?: unknown; confirmPassword?: unknown } | undefined;
+    const password = typeof body?.password === 'string' ? body.password : '';
+    const confirmPassword = typeof body?.confirmPassword === 'string' ? body.confirmPassword : '';
+
+    if (password.length < 6 || password.length > 128) {
+      res.status(400).json({ error: 'Admin Login Password must be between 6 and 128 characters.' });
+      return;
+    }
+    if (password !== confirmPassword) {
+      res.status(400).json({ error: 'Admin Password and Confirm Password do not match.' });
+      return;
+    }
+
+    try {
+      const existing = await readStoredLockHash(caller.idToken, 'login');
+      if (existing) {
+        const hasConsoleSession = Boolean(
+          verifyConsoleToken(getConsoleTokenHeader(req), caller.uid),
+        );
+        const hasPanelSession = Boolean(verifyUnlockToken(getPanelTokenHeader(req), caller.uid));
+        if (!hasConsoleSession && !hasPanelSession) {
+          res.status(401).json({
+            error: 'Sign in with your current Admin Password before changing it.',
+          });
+          return;
+        }
+      }
+
+      const salt = crypto.randomBytes(16).toString('hex');
+      const hash = hashPasswordScrypt(password, salt);
+      await writeStoredLockHash({
+        idToken: caller.idToken,
+        uid: caller.uid,
+        salt,
+        hash,
+        mustNotExist: existing === null,
+        docId: 'login',
+      });
+
+      const { consoleToken, expiresAt } = issueConsoleSession(caller.uid);
+      res.json({
+        passwordSet: true,
+        unlocked: true,
+        consoleToken,
+        expiresAt,
+      });
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Could not save Admin Login Password.';
+      console.error('Admin console set-password error:', msg);
+      res.status(500).json({ error: 'Could not save Admin Login Password. Please try again.' });
+    }
+  });
+
+  app.post('/api/admin-console-auth/unlock', async (req: Request, res: Response) => {
+    const caller = await verifyFirebaseAdminCaller(req);
+    if (!caller) {
+      res.status(401).json({ error: 'One-time device verification required first.' });
+      return;
+    }
+
+    pruneExpiredState();
+    const now = Date.now();
+    const recentFailures = (failedConsoleAttemptsByUid.get(caller.uid) ?? []).filter(
+      (ts) => now - ts < FAILED_ATTEMPT_WINDOW_MS,
+    );
+    if (recentFailures.length >= MAX_FAILED_ATTEMPTS) {
+      res.status(429).json({
+        error: 'Too many incorrect password attempts. Please wait 15 minutes and try again.',
+      });
+      return;
+    }
+
+    const body = req.body as { password?: unknown } | undefined;
+    const password = typeof body?.password === 'string' ? body.password : '';
+    if (password.length === 0 || password.length > 128) {
+      res.status(400).json({ error: 'Please enter the Admin Password.' });
+      return;
+    }
+
+    try {
+      const stored = await readStoredLockHash(caller.idToken, 'login');
+      if (!stored) {
+        const { consoleToken, expiresAt } = issueConsoleSession(caller.uid);
+        res.json({
+          passwordSet: false,
+          unlocked: true,
+          consoleToken,
+          expiresAt,
+        });
+        return;
+      }
+
+      const isValid = verifyPasswordAgainstScrypt(password, stored);
+      if (!isValid) {
+        recentFailures.push(now);
+        failedConsoleAttemptsByUid.set(caller.uid, recentFailures);
+        const remaining = MAX_FAILED_ATTEMPTS - recentFailures.length;
+        res.status(401).json({
+          error:
+            remaining > 0
+              ? `Incorrect Admin Password. ${remaining} attempt${remaining === 1 ? '' : 's'} remaining.`
+              : 'Too many incorrect password attempts. Please wait 15 minutes and try again.',
+        });
+        return;
+      }
+
+      failedConsoleAttemptsByUid.delete(caller.uid);
+      const { consoleToken, expiresAt } = issueConsoleSession(caller.uid);
+      res.json({
+        passwordSet: true,
+        unlocked: true,
+        consoleToken,
+        expiresAt,
+      });
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Verification failed.';
+      console.error('Admin console unlock error:', msg);
+      res.status(500).json({ error: 'Could not verify Admin Password. Please try again.' });
+    }
+  });
+
+  app.post('/api/admin-console-auth/logout', async (req: Request, res: Response) => {
+    const caller = await verifyFirebaseAdminCaller(req);
+    if (!caller) {
+      res.status(401).json({ error: 'Authorized admin verification required.' });
+      return;
+    }
+
+    const consoleSession = verifyConsoleToken(getConsoleTokenHeader(req), caller.uid);
+    if (consoleSession) {
+      activeConsoleSessions.delete(consoleSession.jti);
+    }
+    const panelSession = verifyUnlockToken(getPanelTokenHeader(req), caller.uid);
+    if (panelSession) {
+      activeUnlockSessions.delete(panelSession.jti);
     }
 
     res.json({ unlocked: false });

@@ -154,11 +154,8 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
     authReady,
     isAdmin,
     adminChecking,
-    adminCredentialsRequired,
-    adminCredentialsLoading,
-    adminCredentialsVerified,
-    setAdminCredentialsVerified,
-    refreshAdminAccessConfig,
+    adminConsoleStatusLoading,
+    adminConsoleUnlocked,
     signOutUser,
   } = useAuth();
 
@@ -224,6 +221,8 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
   const [adminPanelLockExpiresAt, setAdminPanelLockExpiresAt] = useState<number | null>(null);
   const [adminPanelEnvManaged, setAdminPanelEnvManaged] = useState(false);
   const [lockingAdminPanel, setLockingAdminPanel] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+  const signingOutRef = useRef(false);
   const [showChangePanelPwd, setShowChangePanelPwd] = useState(false);
   const [currentPanelPwd, setCurrentPanelPwd] = useState('');
   const [newPanelPwd, setNewPanelPwd] = useState('');
@@ -368,26 +367,15 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
   // Selected school in School Entries tab
   const [selectedEntrySchool, setSelectedEntrySchool] = useState<string>('');
 
-  // Guard: redirect unauthorized visitors or unverified Admin ID/Password sessions to Admin Login
+  // Guard: redirect unauthorized or signed-out visitors to Admin Login
   useEffect(() => {
-    if (
-      authReady &&
-      !adminChecking &&
-      !adminCredentialsLoading &&
-      (!user || !isAdmin || (adminCredentialsRequired && !adminCredentialsVerified))
-    ) {
+    if (signingOutRef.current) {
+      return;
+    }
+    if (authReady && !adminChecking && !adminConsoleStatusLoading && !adminConsoleUnlocked) {
       onNavigate('admin-login');
     }
-  }, [
-    authReady,
-    adminChecking,
-    adminCredentialsLoading,
-    user,
-    isAdmin,
-    adminCredentialsRequired,
-    adminCredentialsVerified,
-    onNavigate,
-  ]);
+  }, [authReady, adminChecking, adminConsoleStatusLoading, adminConsoleUnlocked, onNavigate]);
 
   // Sync event-wise event dropdown when group changes
   useEffect(() => {
@@ -1519,8 +1507,23 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
   }, [participants, selectedEntrySchool]);
 
   const handleSignOut = async () => {
-    await signOutUser();
-    onNavigate('home');
+    if (signingOutRef.current) return;
+    signingOutRef.current = true;
+    setSigningOut(true);
+    const tokenToRevoke = adminPanelLockToken;
+    setAdminPanelLockToken(null);
+    setAdminPanelLockExpiresAt(null);
+    setShowChangePanelPwd(false);
+
+    if (tokenToRevoke) {
+      void lockAdminPanelSession(tokenToRevoke);
+    }
+
+    try {
+      await signOutUser(tokenToRevoke);
+    } finally {
+      onNavigate('home');
+    }
   };
 
   const handleAddParticipantSubmit = async (e: React.FormEvent) => {
@@ -2001,14 +2004,16 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
   if (
     !authReady ||
     adminChecking ||
-    adminCredentialsLoading ||
+    adminConsoleStatusLoading ||
     !user ||
     !isAdmin ||
-    (adminCredentialsRequired && !adminCredentialsVerified)
+    !adminConsoleUnlocked
   ) {
     return (
       <div className="min-h-[calc(100vh-4rem)] bg-slate-50 flex items-center justify-center p-6">
-        <p className="text-sm text-slate-600">{t.adminLogin.verifying}</p>
+        <p className="text-sm text-slate-600">
+          {signingOut ? 'Signing out...' : t.adminLogin.verifying}
+        </p>
       </div>
     );
   }
@@ -2068,7 +2073,7 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
     {
       id: 'admin-panel',
       label: 'Admin Panel',
-      description: 'Admin Login ID & Password and 17 School-wise entry passwords',
+      description: 'Admin Login Password and 17 School-wise entry passwords',
       metric: adminPanelUnlocked ? 'Unlocked' : 'Locked · Password Required',
       icon: Settings,
     },
@@ -2113,11 +2118,12 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
             </button>
             <button
               type="button"
+              disabled={signingOut}
               onClick={() => void handleSignOut()}
-              className="inline-flex items-center gap-2 px-3.5 py-2 min-h-[40px] text-xs sm:text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-lg transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-2 px-3.5 py-2 min-h-[40px] text-xs sm:text-sm font-medium text-white bg-red-600 hover:bg-red-700 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap shrink-0"
             >
               <LogOut className="w-4 h-4 shrink-0" />
-              <span>{t.adminDashboard.signOut}</span>
+              <span>{signingOut ? 'Signing Out...' : t.adminDashboard.signOut}</span>
             </button>
           </div>
         </div>
@@ -3930,11 +3936,8 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
 
                 <AdminPanelSection
                   uid={user.uid}
+                  adminPanelLockToken={adminPanelLockToken}
                   onFeedback={setFeedback}
-                  onAdminCredentialsUpdated={async (verified) => {
-                    setAdminCredentialsVerified(verified);
-                    await refreshAdminAccessConfig();
-                  }}
                 />
               </div>
             ) : (

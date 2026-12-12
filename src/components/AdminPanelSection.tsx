@@ -7,45 +7,37 @@ import {
   Lock,
   LockOpen,
   ShieldCheck,
-  UserRound,
   X,
 } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
 import { GP_SCHOOLS, type SchoolInfo } from '../data/schools';
 import {
-  disableAdminLoginCredentialsByAdmin,
-  loadAdminAccessSummaryForAdmin,
   loadAllSchoolAccessForAdmin,
-  saveAdminLoginCredentialsByAdmin,
   saveSchoolPasswordByAdmin,
   setAllSchoolsAccessEnabledByAdmin,
   setAllSchoolsEntryLockedByAdmin,
   setSchoolAccessEnabledByAdmin,
   setSchoolEntryLockedByAdmin,
   subscribeAllSchoolAccessForAdmin,
-  type AdminAccessSummary,
   type SchoolAccessRecord,
 } from '../lib/accessControl';
 
 interface AdminPanelSectionProps {
   uid: string;
+  adminPanelLockToken: string | null;
   onFeedback: (fb: { tone: 'success' | 'error'; text: string }) => void;
-  onAdminCredentialsUpdated: (verified: boolean) => Promise<void>;
 }
 
 export function AdminPanelSection({
   uid,
+  adminPanelLockToken,
   onFeedback,
-  onAdminCredentialsUpdated,
 }: AdminPanelSectionProps) {
+  const { adminConsolePasswordSet, saveAdminConsolePassword } = useAuth();
   const [loading, setLoading] = useState(true);
   const [schoolAccess, setSchoolAccess] = useState<Record<string, SchoolAccessRecord>>({});
-  const [adminSummary, setAdminSummary] = useState<AdminAccessSummary>({
-    credentialsEnabled: false,
-    loginId: '',
-  });
 
-  // Admin Login ID & Password form
-  const [adminLoginId, setAdminLoginId] = useState('');
+  // Admin Login Password form (stored as salted scrypt hash via server API)
   const [adminPassword, setAdminPassword] = useState('');
   const [adminConfirmPassword, setAdminConfirmPassword] = useState('');
   const [showAdminPassword, setShowAdminPassword] = useState(false);
@@ -61,15 +53,8 @@ export function AdminPanelSection({
   const loadPanelData = useCallback(async () => {
     setLoading(true);
     try {
-      const [schoolsMap, adminInfo] = await Promise.all([
-        loadAllSchoolAccessForAdmin(),
-        loadAdminAccessSummaryForAdmin(),
-      ]);
+      const schoolsMap = await loadAllSchoolAccessForAdmin();
       setSchoolAccess(schoolsMap);
-      setAdminSummary(adminInfo);
-      if (adminInfo.loginId) {
-        setAdminLoginId(adminInfo.loginId);
-      }
     } catch (err) {
       onFeedback({
         tone: 'error',
@@ -90,13 +75,9 @@ export function AdminPanelSection({
     };
   }, [loadPanelData]);
 
-  const handleSaveAdminCreds = async (e: React.FormEvent) => {
+  const handleSaveAdminPassword = async (e: React.FormEvent) => {
     e.preventDefault();
-    const trimmedId = adminLoginId.trim();
-    if (trimmedId.length < 3) {
-      onFeedback({ tone: 'error', text: 'Admin Login ID must be at least 3 characters.' });
-      return;
-    }
+
     if (adminPassword.length < 6) {
       onFeedback({ tone: 'error', text: 'Admin Password must be at least 6 characters.' });
       return;
@@ -108,46 +89,24 @@ export function AdminPanelSection({
 
     setSavingAdminCreds(true);
     try {
-      await saveAdminLoginCredentialsByAdmin({
-        loginId: trimmedId,
-        password: adminPassword,
-        uid,
-      });
-      setAdminPassword('');
-      setAdminConfirmPassword('');
-      setAdminSummary({ credentialsEnabled: true, loginId: trimmedId });
-      await onAdminCredentialsUpdated(true);
-      onFeedback({
-        tone: 'success',
-        text: `Saved Admin Login ID ("${trimmedId}") and Password. Admin Login will now require these credentials.`,
-      });
-    } catch (err) {
-      onFeedback({
-        tone: 'error',
-        text: err instanceof Error ? err.message : 'Failed to save Admin Login credentials.',
-      });
-    } finally {
-      setSavingAdminCreds(false);
-    }
-  };
+      const result = await saveAdminConsolePassword(
+        adminPassword,
+        adminConfirmPassword,
+        adminPanelLockToken,
+      );
+      if (!result.ok) {
+        onFeedback({
+          tone: 'error',
+          text: result.error ?? 'Failed to save Admin Login Password.',
+        });
+        return;
+      }
 
-  const handleDisableAdminCreds = async () => {
-    setSavingAdminCreds(true);
-    try {
-      await disableAdminLoginCredentialsByAdmin(uid);
-      setAdminSummary({ credentialsEnabled: false, loginId: '' });
-      setAdminLoginId('');
       setAdminPassword('');
       setAdminConfirmPassword('');
-      await onAdminCredentialsUpdated(false);
       onFeedback({
         tone: 'success',
-        text: 'Removed Admin Login ID & Password gate. Authorized Google sign-in remains active.',
-      });
-    } catch (err) {
-      onFeedback({
-        tone: 'error',
-        text: err instanceof Error ? err.message : 'Failed to disable Admin Login credentials.',
+        text: 'Admin Login Password saved! After signing out, Admin Login will require only this password.',
       });
     } finally {
       setSavingAdminCreds(false);
@@ -364,64 +323,38 @@ export function AdminPanelSection({
 
   return (
     <div className="space-y-6">
-      {/* SECTION 1: ADMIN LOGIN ID & PASSWORD SETTINGS */}
+      {/* SECTION 1: ADMIN LOGIN PASSWORD SETTINGS */}
       <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         <div className="px-6 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <h2 className="text-base sm:text-lg font-semibold text-slate-900">
-              Admin Login ID &amp; Password Settings
+              Admin Login Password Settings
             </h2>
             <p className="mt-0.5 text-xs sm:text-sm text-slate-600">
-              Set or update the Admin Login ID and Password used to unlock the Admin Console.
+              Set or update the Admin Login Password. Once set, signing out and signing back in
+              uses only this password.
             </p>
           </div>
           <span
             className={`inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg border shrink-0 self-start sm:self-center ${
-              adminSummary.credentialsEnabled
+              adminConsolePasswordSet
                 ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
                 : 'bg-amber-50 border-amber-200 text-amber-800'
             }`}
           >
             <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-            <span>
-              {adminSummary.credentialsEnabled
-                ? `Active ID: ${adminSummary.loginId}`
-                : 'Not Set Yet'}
-            </span>
+            <span>{adminConsolePasswordSet ? 'Password Active' : 'Not Set Yet'}</span>
           </span>
         </div>
 
-        <form onSubmit={(e) => void handleSaveAdminCreds(e)} className="p-6 space-y-4">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div>
-              <label
-                htmlFor="panel-admin-login-id"
-                className="block text-xs font-semibold text-slate-700 mb-1.5"
-              >
-                ADMIN LOGIN ID
-              </label>
-              <div className="relative">
-                <UserRound className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  id="panel-admin-login-id"
-                  type="text"
-                  required
-                  minLength={3}
-                  maxLength={64}
-                  value={adminLoginId}
-                  onChange={(e) => setAdminLoginId(e.target.value)}
-                  placeholder="e.g. bhangamora_admin"
-                  className="w-full pl-9 pr-3.5 py-2.5 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-orange-500/30 focus:border-orange-500"
-                />
-              </div>
-            </div>
-
+        <form onSubmit={(e) => void handleSaveAdminPassword(e)} className="p-6 space-y-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
               <label
                 htmlFor="panel-admin-password"
                 className="block text-xs font-semibold text-slate-700 mb-1.5"
               >
-                {adminSummary.credentialsEnabled ? 'NEW ADMIN PASSWORD' : 'ADMIN PASSWORD'}
+                {adminConsolePasswordSet ? 'NEW ADMIN PASSWORD' : 'ADMIN PASSWORD'}
               </label>
               <div className="relative">
                 <KeyRound className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -430,7 +363,7 @@ export function AdminPanelSection({
                   type={showAdminPassword ? 'text' : 'password'}
                   required
                   minLength={6}
-                  maxLength={64}
+                  maxLength={128}
                   autoComplete="new-password"
                   value={adminPassword}
                   onChange={(e) => setAdminPassword(e.target.value)}
@@ -464,7 +397,7 @@ export function AdminPanelSection({
                 type={showAdminPassword ? 'text' : 'password'}
                 required
                 minLength={6}
-                maxLength={64}
+                maxLength={128}
                 autoComplete="new-password"
                 value={adminConfirmPassword}
                 onChange={(e) => setAdminConfirmPassword(e.target.value)}
@@ -476,28 +409,17 @@ export function AdminPanelSection({
 
           <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
             <p className="text-xs text-slate-500">
-              Passwords are stored as salted cryptographic hashes and never saved in plain text.
+              Passwords are stored as salted cryptographic hashes and verified strictly on the
+              server.
             </p>
-            <div className="flex items-center gap-2.5">
-              {adminSummary.credentialsEnabled && (
-                <button
-                  type="button"
-                  disabled={savingAdminCreds}
-                  onClick={() => void handleDisableAdminCreds()}
-                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 min-h-[42px] text-xs sm:text-sm font-medium text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 rounded-lg transition-colors whitespace-nowrap disabled:opacity-50"
-                >
-                  <span>Disable ID Gate</span>
-                </button>
-              )}
-              <button
-                type="submit"
-                disabled={savingAdminCreds}
-                className="inline-flex items-center justify-center gap-2 px-5 py-2.5 min-h-[42px] text-xs sm:text-sm font-semibold text-white bg-orange-600 hover:bg-orange-500 rounded-lg transition-colors whitespace-nowrap disabled:opacity-50"
-              >
-                <Check className="w-4 h-4 shrink-0" />
-                <span>{savingAdminCreds ? 'Saving...' : 'Save Admin Login'}</span>
-              </button>
-            </div>
+            <button
+              type="submit"
+              disabled={savingAdminCreds}
+              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 min-h-[42px] text-xs sm:text-sm font-semibold text-white bg-orange-600 hover:bg-orange-500 rounded-lg transition-colors whitespace-nowrap disabled:opacity-50"
+            >
+              <Check className="w-4 h-4 shrink-0" />
+              <span>{savingAdminCreds ? 'Saving...' : 'Save Admin Password'}</span>
+            </button>
           </div>
         </form>
       </section>
