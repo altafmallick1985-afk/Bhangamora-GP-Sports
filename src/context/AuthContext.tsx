@@ -1,19 +1,39 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
+import {
+  EmailAuthProvider,
+  linkWithCredential,
+  onAuthStateChanged,
+  reauthenticateWithCredential,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
+  updatePassword,
+} from 'firebase/auth';
 import type { User } from 'firebase/auth';
 import type { SchoolInfo } from '../data/schools';
 import {
   fetchAdminConsoleAuthStatus,
+  issueConsoleSessionFromPasswordLoginApi,
   logoutAdminConsoleSessionApi,
   saveAdminConsolePasswordApi,
   unlockAdminConsoleWithPasswordApi,
 } from '../lib/adminConsoleAuth';
-import { auth, checkIsAuthorizedAdmin, googleProvider } from '../lib/firebase';
+import {
+  auth,
+  BOOTSTRAPPED_ADMIN_EMAIL,
+  checkIsAuthorizedAdmin,
+  googleProvider,
+} from '../lib/firebase';
 
 export interface AdminAuthActionResult {
   ok: boolean;
   error?: string;
+  code?: string;
+  firebaseSynced?: boolean;
+  needsEnableProvider?: boolean;
+  requiresRecentLogin?: boolean;
 }
 
 interface AuthContextValue {
@@ -21,6 +41,7 @@ interface AuthContextValue {
   authReady: boolean;
   isAdmin: boolean;
   adminChecking: boolean;
+  hasPasswordProvider: boolean;
   // Server-verified password-only Admin Console session (held in React memory only)
   adminConsolePasswordSet: boolean;
   adminConsoleStatusLoading: boolean;
@@ -33,13 +54,15 @@ interface AuthContextValue {
   authenticatedSchoolTokenId: string | null;
   setSchoolSession: (school: SchoolInfo, tokenId: string) => void;
   logoutSchool: () => void;
-  unlockAdminConsoleWithPassword: (password: string) => Promise<AdminAuthActionResult>;
+  signInWithAdminPassword: (password: string) => Promise<AdminAuthActionResult>;
   saveAdminConsolePassword: (
     password: string,
     confirmPassword: string,
     panelToken?: string | null,
+    currentPassword?: string,
   ) => Promise<AdminAuthActionResult>;
-  signInWithGoogle: () => Promise<User | null>;
+  sendAdminPasswordReset: () => Promise<AdminAuthActionResult>;
+  signInWithGoogle: () => Promise<AdminAuthActionResult>;
   signOutUser: (panelToken?: string | null) => Promise<void>;
   fullSignOutGoogle: (panelToken?: string | null) => Promise<void>;
   clearAuthError: () => void;
@@ -47,17 +70,34 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
+function extractFirebaseErrorCode(error: unknown): string {
+  if (error && typeof error === 'object' && 'code' in error) {
+    const code = (error as { code?: unknown }).code;
+    if (typeof code === 'string') return code;
+  }
+  const msg = error instanceof Error ? error.message : String(error ?? '');
+  if (msg.includes('PASSWORD_LOGIN_DISABLED') || msg.includes('operation-not-allowed')) {
+    return 'auth/operation-not-allowed';
+  }
+  if (msg.includes('unauthorized-domain')) {
+    return 'auth/unauthorized-domain';
+  }
+  return '';
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
   const [adminChecking, setAdminChecking] = useState(true);
+  const [hasPasswordProvider, setHasPasswordProvider] = useState(false);
 
   const [adminConsolePasswordSet, setAdminConsolePasswordSet] = useState(false);
   const [adminConsoleStatusLoading, setAdminConsoleStatusLoading] = useState(false);
   const [adminConsoleToken, setAdminConsoleToken] = useState<string | null>(null);
   const adminConsoleTokenRef = useRef<string | null>(null);
   const adminConsolePasswordSetRef = useRef(false);
+  const hasPasswordProviderRef = useRef(false);
 
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -78,12 +118,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setAdminConsolePasswordSet(value);
   }, []);
 
+  const syncPasswordProviderFlag = useCallback((targetUser: User | null) => {
+    const linked = Boolean(
+      targetUser?.providerData.some((provider) => provider.providerId === 'password'),
+    );
+    hasPasswordProviderRef.current = linked;
+    setHasPasswordProvider(linked);
+  }, []);
+
   useEffect(() => {
     let active = true;
     const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
       if (!active) return;
       const currentEpoch = ++authEpochRef.current;
       setUser(nextUser);
+      syncPasswordProviderFlag(nextUser);
       setAuthReady(true);
 
       if (!nextUser) {
@@ -114,7 +163,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           const status = await fetchAdminConsoleAuthStatus(adminConsoleTokenRef.current);
           if (!active || authEpochRef.current !== currentEpoch) return;
           updatePasswordSet(status.passwordSet);
-          if (!status.unlocked) {
+          if (!status.unlocked && !adminConsoleTokenRef.current) {
             updateConsoleToken(null);
           }
         } catch (statusErr) {
@@ -142,9 +191,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       active = false;
       unsubscribe();
     };
-  }, [updateConsoleToken, updatePasswordSet]);
+  }, [syncPasswordProviderFlag, updateConsoleToken, updatePasswordSet]);
 
-  const unlockAdminConsoleWithPassword = useCallback(
+  const signInWithAdminPassword = useCallback(
     async (password: string): Promise<AdminAuthActionResult> => {
       if (!password || password.length === 0) {
         return { ok: false, error: 'Please enter the Admin Password.' };
@@ -153,20 +202,63 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setAuthBusy(true);
       setAuthError(null);
       try {
-        const result = await unlockAdminConsoleWithPasswordApi(password);
-        updatePasswordSet(result.passwordSet);
-        updateConsoleToken(result.consoleToken);
+        // Case 1: Browser already has a verified admin session and Admin Password is set in Admin Panel
+        if (auth.currentUser && isAdmin && adminConsolePasswordSetRef.current) {
+          const result = await unlockAdminConsoleWithPasswordApi(password);
+          updatePasswordSet(result.passwordSet);
+          updateConsoleToken(result.consoleToken);
+          return { ok: true };
+        }
+
+        // Case 2: New browser / mobile / deployed URL -> sign in directly with Firebase Email/Password
+        if (password.length < 6 || password.length > 128) {
+          return {
+            ok: false,
+            error: 'Please enter a valid Admin Password (at least 6 characters).',
+          };
+        }
+
+        const credential = await signInWithEmailAndPassword(
+          auth,
+          BOOTSTRAPPED_ADMIN_EMAIL,
+          password,
+        );
+        syncPasswordProviderFlag(credential.user);
+
+        // Issue server console session token so Admin Dashboard opens immediately without re-prompting
+        try {
+          const session = await issueConsoleSessionFromPasswordLoginApi();
+          updatePasswordSet(true);
+          updateConsoleToken(session.consoleToken);
+        } catch (sessionErr) {
+          console.error('Console session issue error:', sessionErr);
+        }
+
         return { ok: true };
       } catch (error) {
-        const message =
+        const code = extractFirebaseErrorCode(error);
+        let friendlyError =
           error instanceof Error ? error.message : 'Incorrect Admin Password. Please try again.';
-        setAuthError(message);
-        return { ok: false, error: message };
+        if (code === 'auth/operation-not-allowed' || code === 'auth/admin-restricted-operation') {
+          friendlyError =
+            'Email/Password sign-in is turned OFF in Firebase Console. Enable it once so password login works on deployed URLs and mobile browsers.';
+        } else if (code === 'auth/too-many-requests') {
+          friendlyError = 'Too many failed attempts. Please wait a few minutes and try again.';
+        } else if (
+          code === 'auth/invalid-credential' ||
+          code === 'auth/wrong-password' ||
+          code === 'auth/user-not-found'
+        ) {
+          friendlyError =
+            'Incorrect Admin Password. If you have not set your password yet, open First-time setup below.';
+        }
+        setAuthError(friendlyError);
+        return { ok: false, error: friendlyError, code };
       } finally {
         setAuthBusy(false);
       }
     },
-    [updateConsoleToken, updatePasswordSet],
+    [isAdmin, syncPasswordProviderFlag, updateConsoleToken, updatePasswordSet],
   );
 
   const saveAdminConsolePassword = useCallback(
@@ -174,8 +266,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       password: string,
       confirmPassword: string,
       panelToken?: string | null,
+      currentPassword?: string,
     ): Promise<AdminAuthActionResult> => {
       try {
+        // 1. Always save server-verified scrypt password hash first (works immediately on current browser)
         const result = await saveAdminConsolePasswordApi({
           password,
           confirmPassword,
@@ -184,7 +278,49 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         });
         updatePasswordSet(result.passwordSet);
         updateConsoleToken(result.consoleToken);
-        return { ok: true };
+
+        // 2. Also link/update Firebase Auth password so the exact same password works on deployed/mobile browsers
+        const currentUser = auth.currentUser;
+        if (!currentUser || !currentUser.email) {
+          return { ok: true, firebaseSynced: false };
+        }
+
+        const alreadyLinked = currentUser.providerData.some(
+          (provider) => provider.providerId === 'password',
+        );
+        try {
+          if (!alreadyLinked) {
+            const cred = EmailAuthProvider.credential(currentUser.email, password);
+            await linkWithCredential(currentUser, cred);
+          } else {
+            if (currentPassword && currentPassword.length > 0) {
+              const reauthCred = EmailAuthProvider.credential(currentUser.email, currentPassword);
+              await reauthenticateWithCredential(currentUser, reauthCred);
+            }
+            await updatePassword(currentUser, password);
+          }
+          syncPasswordProviderFlag(auth.currentUser);
+          return { ok: true, firebaseSynced: true };
+        } catch (fbErr) {
+          const code = extractFirebaseErrorCode(fbErr);
+          if (code === 'auth/operation-not-allowed' || code === 'auth/admin-restricted-operation') {
+            return {
+              ok: true,
+              firebaseSynced: false,
+              needsEnableProvider: true,
+              code,
+            };
+          }
+          if (code === 'auth/requires-recent-login') {
+            return {
+              ok: true,
+              firebaseSynced: false,
+              requiresRecentLogin: true,
+              code,
+            };
+          }
+          return { ok: true, firebaseSynced: false, code };
+        }
       } catch (error) {
         return {
           ok: false,
@@ -192,23 +328,49 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         };
       }
     },
-    [updateConsoleToken, updatePasswordSet],
+    [syncPasswordProviderFlag, updateConsoleToken, updatePasswordSet],
   );
 
-  const signInWithGoogle = useCallback(async (): Promise<User | null> => {
+  const sendAdminPasswordReset = useCallback(async (): Promise<AdminAuthActionResult> => {
     setAuthBusy(true);
     setAuthError(null);
     try {
-      const result = await signInWithPopup(auth, googleProvider);
-      return result.user;
+      await sendPasswordResetEmail(auth, BOOTSTRAPPED_ADMIN_EMAIL);
+      return { ok: true };
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Authentication failed';
-      setAuthError(message);
-      return null;
+      const code = extractFirebaseErrorCode(error);
+      let friendlyError = 'Could not send password setup/reset email. Please try again.';
+      if (code === 'auth/operation-not-allowed' || code === 'auth/admin-restricted-operation') {
+        friendlyError =
+          'Email/Password sign-in is turned OFF in Firebase Console. Enable it first using the link below.';
+      }
+      setAuthError(friendlyError);
+      return { ok: false, error: friendlyError, code };
     } finally {
       setAuthBusy(false);
     }
   }, []);
+
+  const signInWithGoogle = useCallback(async (): Promise<AdminAuthActionResult> => {
+    setAuthBusy(true);
+    setAuthError(null);
+    try {
+      const result = await signInWithPopup(auth, googleProvider);
+      syncPasswordProviderFlag(result.user);
+      return { ok: true };
+    } catch (error) {
+      const code = extractFirebaseErrorCode(error);
+      let message = error instanceof Error ? error.message : 'Authentication failed.';
+      if (code === 'auth/unauthorized-domain') {
+        const host = window.location.hostname;
+        message = `This deployed domain (${host}) is not listed in Firebase Authorized Domains yet. Add "${host}" in Firebase Console → Authentication → Settings → Authorized domains, or enable Email/Password sign-in for password-only login on all domains.`;
+      }
+      setAuthError(message);
+      return { ok: false, error: message, code };
+    } finally {
+      setAuthBusy(false);
+    }
+  }, [syncPasswordProviderFlag]);
 
   const fullSignOutGoogle = useCallback(
     async (panelToken?: string | null) => {
@@ -219,6 +381,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const currentConsoleToken = adminConsoleTokenRef.current;
       updateConsoleToken(null);
       updatePasswordSet(false);
+      syncPasswordProviderFlag(null);
       setUser(null);
       setIsAdmin(false);
       setAdminChecking(false);
@@ -238,6 +401,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       } finally {
         updateConsoleToken(null);
         updatePasswordSet(false);
+        syncPasswordProviderFlag(null);
         setUser(null);
         setIsAdmin(false);
         setAdminChecking(false);
@@ -245,15 +409,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setAuthBusy(false);
       }
     },
-    [updateConsoleToken, updatePasswordSet],
+    [syncPasswordProviderFlag, updateConsoleToken, updatePasswordSet],
   );
 
-  // When an Admin Login Password has been configured in Admin Panel, signing out
-  // locks the Admin Console and revokes server session tokens so the next login
-  // requires ONLY the Admin Password (no Google popup).
+  // If Firebase Email/Password is linked, perform full Firebase sign-out (next login uses
+  // password-only Firebase signInWithEmailAndPassword on any browser).
+  // Otherwise, if Admin Login Password is set in Admin Panel, lock the server console session
+  // so the next login on this browser uses ONLY the Admin Password without Google popups.
   const signOutUser = useCallback(
     async (panelToken?: string | null) => {
-      if (adminConsolePasswordSetRef.current && auth.currentUser) {
+      if (
+        !hasPasswordProviderRef.current &&
+        adminConsolePasswordSetRef.current &&
+        auth.currentUser
+      ) {
         setAuthBusy(true);
         setAuthError(null);
         const currentConsoleToken = adminConsoleTokenRef.current;
@@ -305,6 +474,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         authReady,
         isAdmin,
         adminChecking,
+        hasPasswordProvider,
         adminConsolePasswordSet,
         adminConsoleStatusLoading,
         adminConsoleToken,
@@ -315,8 +485,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         authenticatedSchoolTokenId,
         setSchoolSession,
         logoutSchool,
-        unlockAdminConsoleWithPassword,
+        signInWithAdminPassword,
         saveAdminConsolePassword,
+        sendAdminPasswordReset,
         signInWithGoogle,
         signOutUser,
         fullSignOutGoogle,

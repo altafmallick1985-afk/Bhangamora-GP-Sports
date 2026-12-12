@@ -122,3 +122,17 @@ export async function logoutAdminConsoleSessionApi(
     // Clearing in-memory tokens locks the session immediately
   }
 }
+
+export async function issueConsoleSessionFromPasswordLoginApi(): Promise<AdminConsoleUnlockResult> {
+  const idToken = await getFirebaseIdToken();
+  const res = await fetch('/api/admin-console-auth/session-from-password-login', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${idToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({}),
+    cache: 'no-store',
+  });
+  return parseJsonResponse<AdminConsoleUnlockResult>(res);
+}

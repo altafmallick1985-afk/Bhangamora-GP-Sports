@@ -795,6 +795,46 @@ async function startServer(): Promise<void> {
     res.json({ unlocked: false });
   });
 
+  app.post(
+    '/api/admin-console-auth/session-from-password-login',
+    async (req: Request, res: Response) => {
+      const caller = await verifyFirebaseAdminCaller(req);
+      if (!caller) {
+        res.status(401).json({ error: 'Authorized admin sign-in required.' });
+        return;
+      }
+
+      // caller.idToken was already verified server-side via Google Identity Toolkit accounts:lookup
+      let signInProvider = '';
+      try {
+        const parts = caller.idToken.split('.');
+        if (parts.length === 3) {
+          const payload = JSON.parse(
+            Buffer.from(parts[1], 'base64url').toString('utf-8'),
+          ) as { firebase?: { sign_in_provider?: string } };
+          signInProvider = String(payload.firebase?.sign_in_provider ?? '');
+        }
+      } catch {
+        signInProvider = '';
+      }
+
+      if (signInProvider !== 'password') {
+        res.status(403).json({
+          error: 'Password sign-in required to unlock the Admin Console.',
+        });
+        return;
+      }
+
+      const { consoleToken, expiresAt } = issueConsoleSession(caller.uid);
+      res.json({
+        passwordSet: true,
+        unlocked: true,
+        consoleToken,
+        expiresAt,
+      });
+    },
+  );
+
   if (!IS_PROD) {
     const vite = await createViteServer({
       server: { middlewareMode: true },

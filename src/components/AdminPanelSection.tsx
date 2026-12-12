@@ -22,6 +22,9 @@ import {
   type SchoolAccessRecord,
 } from '../lib/accessControl';
 
+const FIREBASE_AUTH_PROVIDERS_URL =
+  'https://console.firebase.google.com/project/core-axis-hg33w/authentication/providers';
+
 interface AdminPanelSectionProps {
   uid: string;
   adminPanelLockToken: string | null;
@@ -33,14 +36,17 @@ export function AdminPanelSection({
   adminPanelLockToken,
   onFeedback,
 }: AdminPanelSectionProps) {
-  const { adminConsolePasswordSet, saveAdminConsolePassword } = useAuth();
+  const { adminConsolePasswordSet, hasPasswordProvider, saveAdminConsolePassword } = useAuth();
   const [loading, setLoading] = useState(true);
   const [schoolAccess, setSchoolAccess] = useState<Record<string, SchoolAccessRecord>>({});
 
-  // Admin Login Password form (stored as salted scrypt hash via server API)
+  // Admin Login Password form (synced to server scrypt hash + Firebase Auth password)
+  const [currentAdminPassword, setCurrentAdminPassword] = useState('');
   const [adminPassword, setAdminPassword] = useState('');
   const [adminConfirmPassword, setAdminConfirmPassword] = useState('');
   const [showAdminPassword, setShowAdminPassword] = useState(false);
+  const [requireCurrentPassword, setRequireCurrentPassword] = useState(false);
+  const [needsProviderEnable, setNeedsProviderEnable] = useState(false);
   const [savingAdminCreds, setSavingAdminCreds] = useState(false);
 
   // Per-school password editor
@@ -77,6 +83,7 @@ export function AdminPanelSection({
 
   const handleSaveAdminPassword = async (e: React.FormEvent) => {
     e.preventDefault();
+    setNeedsProviderEnable(false);
 
     if (adminPassword.length < 6) {
       onFeedback({ tone: 'error', text: 'Admin Password must be at least 6 characters.' });
@@ -93,6 +100,7 @@ export function AdminPanelSection({
         adminPassword,
         adminConfirmPassword,
         adminPanelLockToken,
+        requireCurrentPassword ? currentAdminPassword : undefined,
       );
       if (!result.ok) {
         onFeedback({
@@ -102,12 +110,29 @@ export function AdminPanelSection({
         return;
       }
 
+      setCurrentAdminPassword('');
       setAdminPassword('');
       setAdminConfirmPassword('');
-      onFeedback({
-        tone: 'success',
-        text: 'Admin Login Password saved! After signing out, Admin Login will require only this password.',
-      });
+
+      if (result.needsEnableProvider) {
+        setNeedsProviderEnable(true);
+        onFeedback({
+          tone: 'success',
+          text: 'Admin Password saved for this browser. Enable Email/Password in Firebase Console once and click Save again so it also works on deployed mobile browsers.',
+        });
+      } else if (result.requiresRecentLogin) {
+        setRequireCurrentPassword(true);
+        onFeedback({
+          tone: 'success',
+          text: 'Password saved for this browser. Enter your Current Admin Password once to also sync across deployed mobile browsers.',
+        });
+      } else {
+        setRequireCurrentPassword(false);
+        onFeedback({
+          tone: 'success',
+          text: 'Admin Login Password saved! You can now sign in with only this password on any browser or deployed URL.',
+        });
+      }
     } finally {
       setSavingAdminCreds(false);
     }
@@ -337,18 +362,69 @@ export function AdminPanelSection({
           </div>
           <span
             className={`inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg border shrink-0 self-start sm:self-center ${
-              adminConsolePasswordSet
+              hasPasswordProvider || adminConsolePasswordSet
                 ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
                 : 'bg-amber-50 border-amber-200 text-amber-800'
             }`}
           >
             <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-            <span>{adminConsolePasswordSet ? 'Password Active' : 'Not Set Yet'}</span>
+            <span>
+              {hasPasswordProvider
+                ? 'All Devices Active'
+                : adminConsolePasswordSet
+                  ? 'Password Active'
+                  : 'Not Set Yet'}
+            </span>
           </span>
         </div>
 
         <form onSubmit={(e) => void handleSaveAdminPassword(e)} className="p-6 space-y-4">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {needsProviderEnable && (
+            <div className="p-4 bg-amber-50 border border-amber-200 rounded-lg text-xs sm:text-sm text-amber-950 space-y-1">
+              <p className="font-semibold">
+                One-time step for deployed &amp; mobile password login:
+              </p>
+              <p>
+                Open{' '}
+                <a
+                  href={FIREBASE_AUTH_PROVIDERS_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-semibold underline underline-offset-2 text-orange-800 hover:text-orange-950"
+                >
+                  Firebase Authentication → Sign-in method
+                </a>
+                , turn ON <strong>Email/Password</strong>, click <strong>Save</strong>, then save
+                your password here once more.
+              </p>
+            </div>
+          )}
+
+          <div
+            className={`grid grid-cols-1 ${
+              requireCurrentPassword ? 'md:grid-cols-3' : 'md:grid-cols-2'
+            } gap-4`}
+          >
+            {requireCurrentPassword && (
+              <div>
+                <label
+                  htmlFor="panel-current-admin-password"
+                  className="block text-xs font-semibold text-slate-700 mb-1.5"
+                >
+                  CURRENT ADMIN PASSWORD
+                </label>
+                <input
+                  id="panel-current-admin-password"
+                  type={showAdminPassword ? 'text' : 'password'}
+                  required
+                  autoComplete="current-password"
+                  value={currentAdminPassword}
+                  onChange={(e) => setCurrentAdminPassword(e.target.value)}
+                  placeholder="Enter current password"
+                  className="w-full px-3.5 py-2.5 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-orange-500/30 focus:border-orange-500"
+                />
+              </div>
+            )}
             <div>
               <label
                 htmlFor="panel-admin-password"
