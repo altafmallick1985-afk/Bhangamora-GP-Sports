@@ -1,0 +1,926 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Default-Deny Catch-All
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Primitive Helpers
+    // -------------------------------------------------------------------------
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerified() && request.auth.token.email == 'altafmallick1985@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidActiveSchoolToken(tokenId, udiseCode, schoolName) {
+      return isValidId(tokenId)
+        && exists(/databases/$(database)/documents/school_auth_tokens/$(tokenId))
+        && get(/databases/$(database)/documents/school_auth_tokens/$(tokenId)).data.enabled == true
+        && get(/databases/$(database)/documents/school_auth_tokens/$(tokenId)).data.udiseCode == udiseCode
+        && get(/databases/$(database)/documents/school_auth_tokens/$(tokenId)).data.schoolName == schoolName;
+    }
+
+    function isSchoolEntryUnlocked(udiseCode) {
+      return isValidId(udiseCode)
+        && exists(/databases/$(database)/documents/school_access/$(udiseCode))
+        && get(/databases/$(database)/documents/school_access/$(udiseCode)).data.enabled == true
+        && (
+          !('entryLocked' in get(/databases/$(database)/documents/school_access/$(udiseCode)).data)
+          || get(/databases/$(database)/documents/school_access/$(udiseCode)).data.entryLocked == false
+        );
+    }
+
+    // -------------------------------------------------------------------------
+    // Validation Blueprints (Anti-Update-Gap)
+    // -------------------------------------------------------------------------
+    function isValidAdminUser(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'createdAt'])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.role == 'admin'
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCompetitionConfig(data) {
+      return data.keys().hasAll(['seasonYear', 'certificateVenue', 'certificateDate', 'circleEntryOpen', 'gpEntryOpen', 'updatedAt'])
+        && data.keys().hasOnly(['seasonYear', 'certificateVenue', 'certificateDate', 'circleEntryOpen', 'gpEntryOpen', 'updatedAt'])
+        && data.seasonYear is string && data.seasonYear.size() >= 4 && data.seasonYear.size() <= 16
+        && data.certificateVenue is string && data.certificateVenue.size() <= 160
+        && data.certificateDate is string && data.certificateDate.size() <= 64
+        && data.circleEntryOpen is bool
+        && data.gpEntryOpen is bool
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidChestCounter(data, expectedLevel) {
+      return data.keys().hasAll(['level', 'lastAssigned', 'updatedByUid', 'updatedAt'])
+        && data.keys().hasOnly(['level', 'lastAssigned', 'updatedByUid', 'updatedAt'])
+        && data.level == expectedLevel
+        && data.lastAssigned is int && data.lastAssigned >= 0 && data.lastAssigned <= 100000
+        && isValidId(data.updatedByUid)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidChestRegistry(data, expectedLevel) {
+      return data.keys().hasAll(['level', 'studentKey', 'chestNo', 'schoolName', 'udiseCode', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['level', 'studentKey', 'chestNo', 'schoolName', 'udiseCode', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.level == expectedLevel
+        && isValidId(data.studentKey)
+        && data.chestNo is int && data.chestNo >= 1 && data.chestNo <= 100000
+        && data.schoolName is string && data.schoolName.size() >= 1 && data.schoolName.size() <= 160
+        && data.udiseCode is string && data.udiseCode.size() <= 32
+        && isValidId(data.createdByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSubmission(data, expectedLevel) {
+      return data.keys().hasAll(['level', 'submittedByUid', 'unitName', 'udiseCode', 'participantCount', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['level', 'submittedByUid', 'unitName', 'udiseCode', 'participantCount', 'status', 'createdAt', 'updatedAt'])
+        && data.level == expectedLevel
+        && isValidId(data.submittedByUid)
+        && data.unitName is string && data.unitName.size() >= 1 && data.unitName.size() <= 160
+        && data.udiseCode is string && data.udiseCode.size() <= 32
+        && data.participantCount is number && data.participantCount >= 0 && data.participantCount <= 5000
+        && data.status in ['draft', 'submitted', 'updated', 'verified']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidEventsList(events, group) {
+      return events is list
+        && events.size() >= 1
+        && events.size() <= 2
+        && events[0] is string
+        && (
+          (group == 'A' && events.hasOnly(['75m', 'shuttle_race', 'long_jump', 'yoga']) && (!('yoga' in events) || events.size() == 1)) ||
+          (group == 'B' && events.hasOnly(['100m', '200m', 'long_jump', 'high_jump', 'yoga', 'gymnastics']) && ((!('yoga' in events) && !('gymnastics' in events)) || events.size() == 1)) ||
+          (group == 'C' && events.hasOnly(['100m', '200m', 'long_jump', 'high_jump', 'yoga', 'gymnastics']) && ((!('yoga' in events) && !('gymnastics' in events)) || events.size() == 1)) ||
+          (group == 'D' && events.hasOnly(['50m', 'ball_throwing'])) ||
+          (group == 'E' && events.hasOnly(['50m', 'ball_throwing']))
+        );
+    }
+
+    // chestNo == 0 means pending school-wise generation; chestNo >= 1 is permanently assigned
+    function isValidParticipant(data, expectedLevel) {
+      return data.keys().hasAll([
+          'level', 'submissionId', 'submittedByUid', 'chestNo', 'studentKey',
+          'studentName', 'fatherName', 'dob', 'studentClass', 'schoolName',
+          'udiseCode', 'group', 'gender', 'events', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'level', 'submissionId', 'submittedByUid', 'chestNo', 'studentKey',
+          'studentName', 'fatherName', 'dob', 'studentClass', 'schoolName',
+          'udiseCode', 'group', 'gender', 'events', 'createdAt', 'updatedAt'
+        ])
+        && data.level == expectedLevel
+        && isValidId(data.submissionId)
+        && isValidId(data.submittedByUid)
+        && data.chestNo is int && data.chestNo >= 0 && data.chestNo <= 100000
+        && isValidId(data.studentKey)
+        && data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 120
+        && data.fatherName is string && data.fatherName.size() <= 120
+        && data.dob is string && data.dob.size() <= 32
+        && data.studentClass is string && data.studentClass.size() <= 16
+        && data.schoolName is string && data.schoolName.size() <= 160
+        && (expectedLevel != 'gp' || data.schoolName.size() >= 1)
+        && data.udiseCode is string && data.udiseCode.size() <= 32
+        && data.group in ['A', 'B', 'C', 'D', 'E']
+        && data.gender in ['boys', 'girls']
+        && isValidEventsList(data.events, data.group)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function hasDistinctThreePositions(p1, p2, p3) {
+      return (p1 == '' || (p1 != p2 && p1 != p3))
+        && (p2 == '' || p2 != p3);
+    }
+
+    function hasDistinctSevenPositions(p1, p2, p3, p4, p5, p6, p7) {
+      return (p1 == '' || (p1 != p2 && p1 != p3 && p1 != p4 && p1 != p5 && p1 != p6 && p1 != p7))
+        && (p2 == '' || (p2 != p3 && p2 != p4 && p2 != p5 && p2 != p6 && p2 != p7))
+        && (p3 == '' || (p3 != p4 && p3 != p5 && p3 != p6 && p3 != p7))
+        && (p4 == '' || (p4 != p5 && p4 != p6 && p4 != p7))
+        && (p5 == '' || (p5 != p6 && p5 != p7))
+        && (p6 == '' || p6 != p7);
+    }
+
+    function isValidEventResult(data, expectedLevel) {
+      return data.keys().hasAll([
+          'level', 'group', 'gender', 'eventId',
+          'firstParticipantId', 'secondParticipantId', 'thirdParticipantId',
+          'submittedFirstId', 'submittedSecondId', 'submittedThirdId',
+          'fourthParticipantId', 'fifthParticipantId', 'sixthParticipantId', 'seventhParticipantId',
+          'officialSaved', 'updatedByUid', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'level', 'group', 'gender', 'eventId',
+          'firstParticipantId', 'secondParticipantId', 'thirdParticipantId',
+          'submittedFirstId', 'submittedSecondId', 'submittedThirdId',
+          'fourthParticipantId', 'fifthParticipantId', 'sixthParticipantId', 'seventhParticipantId',
+          'officialSaved', 'updatedByUid', 'updatedAt'
+        ])
+        && data.level == expectedLevel
+        && data.group in ['A', 'B', 'C', 'D', 'E']
+        && data.gender in ['boys', 'girls']
+        && data.eventId is string && data.eventId.size() >= 1 && data.eventId.size() <= 64 && data.eventId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.firstParticipantId is string && data.firstParticipantId.size() <= 128
+        && data.secondParticipantId is string && data.secondParticipantId.size() <= 128
+        && data.thirdParticipantId is string && data.thirdParticipantId.size() <= 128
+        && data.submittedFirstId is string && data.submittedFirstId.size() <= 128
+        && data.submittedSecondId is string && data.submittedSecondId.size() <= 128
+        && data.submittedThirdId is string && data.submittedThirdId.size() <= 128
+        && data.fourthParticipantId is string && data.fourthParticipantId.size() <= 128
+        && data.fifthParticipantId is string && data.fifthParticipantId.size() <= 128
+        && data.sixthParticipantId is string && data.sixthParticipantId.size() <= 128
+        && data.seventhParticipantId is string && data.seventhParticipantId.size() <= 128
+        && data.officialSaved is bool
+        && hasDistinctThreePositions(
+          data.firstParticipantId,
+          data.secondParticipantId,
+          data.thirdParticipantId
+        )
+        && hasDistinctSevenPositions(
+          data.submittedFirstId,
+          data.submittedSecondId,
+          data.submittedThirdId,
+          data.fourthParticipantId,
+          data.fifthParticipantId,
+          data.sixthParticipantId,
+          data.seventhParticipantId
+        )
+        && isValidId(data.updatedByUid)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSchoolAccess(data) {
+      return data.keys().hasAll(['udiseCode', 'schoolName', 'enabled', 'passwordSet', 'entryLocked', 'updatedByUid', 'updatedAt'])
+        && data.keys().hasOnly(['udiseCode', 'schoolName', 'enabled', 'passwordSet', 'entryLocked', 'updatedByUid', 'updatedAt'])
+        && isValidId(data.udiseCode)
+        && data.schoolName is string && data.schoolName.size() >= 1 && data.schoolName.size() <= 160
+        && data.enabled is bool
+        && data.passwordSet is bool
+        && data.entryLocked is bool
+        && isValidId(data.updatedByUid)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSchoolEntryReceipt(data) {
+      return data.keys().hasAll(['udiseCode', 'schoolName', 'submissionId', 'submittedByUid', 'participantCount', 'entries', 'updatedAt'])
+        && data.keys().hasOnly(['udiseCode', 'schoolName', 'submissionId', 'submittedByUid', 'participantCount', 'entries', 'updatedAt'])
+        && isValidId(data.udiseCode)
+        && data.schoolName is string && data.schoolName.size() >= 1 && data.schoolName.size() <= 160
+        && isValidId(data.submissionId)
+        && isValidId(data.submittedByUid)
+        && data.participantCount is int && data.participantCount >= 1 && data.participantCount <= 40
+        && data.entries is list && data.entries.size() >= 1 && data.entries.size() <= 40 && data.entries[0] is map
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSchoolAuthToken(data) {
+      return data.keys().hasAll(['udiseCode', 'schoolName', 'enabled', 'updatedByUid', 'updatedAt'])
+        && data.keys().hasOnly(['udiseCode', 'schoolName', 'enabled', 'updatedByUid', 'updatedAt'])
+        && isValidId(data.udiseCode)
+        && data.schoolName is string && data.schoolName.size() >= 1 && data.schoolName.size() <= 160
+        && data.enabled is bool
+        && isValidId(data.updatedByUid)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminAccessConfig(data) {
+      return data.keys().hasAll(['credentialsEnabled', 'updatedByUid', 'updatedAt'])
+        && data.keys().hasOnly(['credentialsEnabled', 'updatedByUid', 'updatedAt'])
+        && data.credentialsEnabled is bool
+        && isValidId(data.updatedByUid)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminAuthToken(data) {
+      return data.keys().hasAll(['loginId', 'enabled', 'updatedByUid', 'updatedAt'])
+        && data.keys().hasOnly(['loginId', 'enabled', 'updatedByUid', 'updatedAt'])
+        && data.loginId is string && data.loginId.size() >= 1 && data.loginId.size() <= 64
+        && data.enabled is bool
+        && isValidId(data.updatedByUid)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminPanelLock(data) {
+      return data.keys().hasAll(['salt', 'hash', 'updatedByUid', 'updatedAt'])
+        && data.keys().hasOnly(['salt', 'hash', 'updatedByUid', 'updatedAt'])
+        && data.salt is string && data.salt.size() >= 16 && data.salt.size() <= 64 && data.salt.matches('^[a-f0-9]+$')
+        && data.hash is string && data.hash.size() >= 64 && data.hash.size() <= 128 && data.hash.matches('^[a-f0-9]+$')
+        && isValidId(data.updatedByUid)
+        && data.updatedAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // /admins/{adminId} — PII Isolated Admin Registry
+    // -------------------------------------------------------------------------
+    match /admins/{adminId} {
+      allow get: if isVerified() && isValidId(adminId) && (request.auth.uid == adminId || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerified()
+        && isValidId(adminId)
+        && isValidAdminUser(incoming())
+        && incoming().uid == adminId
+        && incoming().createdAt == request.time
+        && isAdmin();
+      allow update: if isVerified()
+        && isValidId(adminId)
+        && isValidAdminUser(incoming())
+        && isAdmin()
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email']);
+      allow delete: if isVerified() && isValidId(adminId) && isAdmin() && adminId != request.auth.uid;
+    }
+
+    // -------------------------------------------------------------------------
+    // /settings/{settingId} — Public Non-PII Competition Configuration
+    // -------------------------------------------------------------------------
+    match /settings/{settingId} {
+      allow get: if isValidId(settingId);
+      allow list: if false;
+      allow create: if isVerified()
+        && isValidId(settingId)
+        && isValidCompetitionConfig(incoming())
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isVerified()
+        && isValidId(settingId)
+        && isValidCompetitionConfig(incoming())
+        && incoming().updatedAt == request.time
+        && isAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['seasonYear', 'certificateVenue', 'certificateDate', 'circleEntryOpen', 'gpEntryOpen', 'updatedAt']);
+      allow delete: if isVerified() && isValidId(settingId) && isAdmin();
+    }
+
+    // -------------------------------------------------------------------------
+    // /school_access/{udiseCode} — Per-School Entry Access & Lock Status (No Secrets)
+    // -------------------------------------------------------------------------
+    match /school_access/{udiseCode} {
+      allow get: if isValidId(udiseCode);
+      allow list: if isAdmin();
+      allow create: if isVerified()
+        && isValidId(udiseCode)
+        && isValidSchoolAccess(incoming())
+        && incoming().udiseCode == udiseCode
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isValidId(udiseCode)
+        && isValidSchoolAccess(incoming())
+        && incoming().udiseCode == existing().udiseCode
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Admin updates school access, lock/unlock, or password status
+          (
+            isVerified()
+            && isAdmin()
+            && incoming().updatedByUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['schoolName', 'enabled', 'passwordSet', 'entryLocked', 'updatedByUid', 'updatedAt'])
+          ) ||
+          // Action 2: School atomically locks itself upon Final Submit (can ONLY transition to entryLocked: true; NEVER unlock)
+          (
+            incoming().schoolName == existing().schoolName
+            && incoming().enabled == existing().enabled
+            && incoming().passwordSet == existing().passwordSet
+            && existing().enabled == true
+            && (!('entryLocked' in existing()) || existing().entryLocked == false)
+            && incoming().entryLocked == true
+            && isValidActiveSchoolToken(incoming().updatedByUid, existing().udiseCode, existing().schoolName)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['entryLocked', 'updatedByUid', 'updatedAt'])
+          )
+        );
+      allow delete: if isVerified() && isValidId(udiseCode) && isAdmin();
+    }
+
+    // -------------------------------------------------------------------------
+    // /school_entry_receipts/{tokenId} — Private Submitted Entry Snapshot per School
+    // Keyed by unguessable PBKDF2 school token ID so only that school (or Admin) can view/download PDF.
+    // -------------------------------------------------------------------------
+    match /school_entry_receipts/{tokenId} {
+      allow get: if isValidId(tokenId);
+      allow list: if isAdmin();
+      allow create: if isValidId(tokenId)
+        && isValidSchoolEntryReceipt(incoming())
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isVerified()
+            && isAdmin()
+          ) || (
+            incoming().submittedByUid == tokenId
+            && isValidActiveSchoolToken(tokenId, incoming().udiseCode, incoming().schoolName)
+            && isSchoolEntryUnlocked(incoming().udiseCode)
+            && existsAfter(/databases/$(database)/documents/gp_submissions/$(incoming().submissionId))
+            && getAfter(/databases/$(database)/documents/school_access/$(incoming().udiseCode)).data.entryLocked == true
+          )
+        );
+      allow update: if isValidId(tokenId)
+        && isValidSchoolEntryReceipt(incoming())
+        && incoming().udiseCode == existing().udiseCode
+        && incoming().submittedByUid == existing().submittedByUid
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isVerified()
+            && isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['schoolName', 'submissionId', 'participantCount', 'entries', 'updatedAt'])
+          ) || (
+            existing().submittedByUid == tokenId
+            && isValidActiveSchoolToken(tokenId, incoming().udiseCode, incoming().schoolName)
+            && isSchoolEntryUnlocked(incoming().udiseCode)
+            && existsAfter(/databases/$(database)/documents/gp_submissions/$(incoming().submissionId))
+            && getAfter(/databases/$(database)/documents/school_access/$(incoming().udiseCode)).data.entryLocked == true
+            && incoming().diff(existing()).affectedKeys().hasOnly(['schoolName', 'submissionId', 'participantCount', 'entries', 'updatedAt'])
+          )
+        );
+      allow delete: if isVerified() && isValidId(tokenId) && isAdmin();
+    }
+
+    // -------------------------------------------------------------------------
+    // /school_auth_tokens/{tokenId} — PBKDF2-Keyed School Login Tokens
+    // Non-listable by non-admins; get requires knowing exact PBKDF2 token ID.
+    // -------------------------------------------------------------------------
+    match /school_auth_tokens/{tokenId} {
+      allow get: if isValidId(tokenId);
+      allow list: if isAdmin();
+      allow create: if isVerified()
+        && isValidId(tokenId)
+        && isValidSchoolAuthToken(incoming())
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isVerified()
+        && isValidId(tokenId)
+        && isValidSchoolAuthToken(incoming())
+        && incoming().udiseCode == existing().udiseCode
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time
+        && isAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['schoolName', 'enabled', 'updatedByUid', 'updatedAt']);
+      allow delete: if isVerified() && isValidId(tokenId) && isAdmin();
+    }
+
+    // -------------------------------------------------------------------------
+    // /admin_access_config/{configId} — Non-Sensitive Admin Login Mode Flag
+    // -------------------------------------------------------------------------
+    match /admin_access_config/{configId} {
+      allow get: if isValidId(configId);
+      allow list: if false;
+      allow create: if isVerified()
+        && isValidId(configId)
+        && isValidAdminAccessConfig(incoming())
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isVerified()
+        && isValidId(configId)
+        && isValidAdminAccessConfig(incoming())
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time
+        && isAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['credentialsEnabled', 'updatedByUid', 'updatedAt']);
+      allow delete: if isVerified() && isValidId(configId) && isAdmin();
+    }
+
+    // -------------------------------------------------------------------------
+    // /admin_auth_tokens/{tokenId} — PBKDF2-Keyed Admin Login ID + Password Tokens
+    // Non-listable by non-admins; get requires knowing exact PBKDF2 token ID.
+    // -------------------------------------------------------------------------
+    match /admin_auth_tokens/{tokenId} {
+      allow get: if isValidId(tokenId);
+      allow list: if isAdmin();
+      allow create: if isVerified()
+        && isValidId(tokenId)
+        && isValidAdminAuthToken(incoming())
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isVerified()
+        && isValidId(tokenId)
+        && isValidAdminAuthToken(incoming())
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time
+        && isAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['loginId', 'enabled', 'updatedByUid', 'updatedAt']);
+      allow delete: if isVerified() && isValidId(tokenId) && isAdmin();
+    }
+
+    // -------------------------------------------------------------------------
+    // /admin_panel_lock/{lockId} — Admin-Only Salted Scrypt Password Hash
+    // Non-listable; restricted strictly to document 'default' and verified admins.
+    // -------------------------------------------------------------------------
+    match /admin_panel_lock/{lockId} {
+      allow get: if isVerified() && isValidId(lockId) && lockId == 'default' && isAdmin();
+      allow list: if false;
+      allow create: if isVerified()
+        && isValidId(lockId)
+        && lockId == 'default'
+        && isValidAdminPanelLock(incoming())
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isVerified()
+        && isValidId(lockId)
+        && lockId == 'default'
+        && isValidAdminPanelLock(incoming())
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time
+        && isAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['salt', 'hash', 'updatedByUid', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // /chest_counters/{levelId} — Serial Chest Number Counters ('gp' & 'circle')
+    // Non-admins can only increment; Admins may adjust during delete-reschedule.
+    // -------------------------------------------------------------------------
+    match /chest_counters/{levelId} {
+      allow get: if isVerified() && (levelId == 'gp' || levelId == 'circle');
+      allow list: if false;
+      allow create: if isVerified()
+        && (levelId == 'gp' || levelId == 'circle')
+        && isValidChestCounter(incoming(), levelId)
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && (levelId == 'gp' || levelId == 'circle')
+        && isValidChestCounter(incoming(), levelId)
+        && incoming().level == existing().level
+        && (incoming().lastAssigned > existing().lastAssigned || isAdmin())
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['lastAssigned', 'updatedByUid', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // /circle_chest_registry/{registryId} — Circle Level Chest Number Map
+    // -------------------------------------------------------------------------
+    match /circle_chest_registry/{registryId} {
+      allow get: if isVerified() && isValidId(registryId);
+      allow list: if isAdmin();
+      allow create: if isVerified()
+        && isValidId(registryId)
+        && isValidChestRegistry(incoming(), 'circle')
+        && incoming().studentKey == registryId
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/chest_counters/circle)
+        && incoming().chestNo <= getAfter(/databases/$(database)/documents/chest_counters/circle).data.lastAssigned;
+      allow update: if isVerified()
+        && isValidId(registryId)
+        && isValidChestRegistry(incoming(), 'circle')
+        && isAdmin()
+        && incoming().level == existing().level
+        && incoming().studentKey == existing().studentKey
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/chest_counters/circle)
+        && incoming().chestNo <= getAfter(/databases/$(database)/documents/chest_counters/circle).data.lastAssigned
+        && incoming().diff(existing()).affectedKeys().hasOnly(['chestNo', 'schoolName', 'udiseCode', 'updatedAt']);
+      allow delete: if isVerified() && isValidId(registryId) && isAdmin();
+    }
+
+    // -------------------------------------------------------------------------
+    // /gp_chest_registry/{registryId} — GP Level Chest Number Map
+    // -------------------------------------------------------------------------
+    match /gp_chest_registry/{registryId} {
+      allow get: if isVerified() && isValidId(registryId);
+      allow list: if isAdmin();
+      allow create: if isVerified()
+        && isValidId(registryId)
+        && isValidChestRegistry(incoming(), 'gp')
+        && incoming().studentKey == registryId
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/chest_counters/gp)
+        && incoming().chestNo <= getAfter(/databases/$(database)/documents/chest_counters/gp).data.lastAssigned;
+      allow update: if isVerified()
+        && isValidId(registryId)
+        && isValidChestRegistry(incoming(), 'gp')
+        && isAdmin()
+        && incoming().level == existing().level
+        && incoming().studentKey == existing().studentKey
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/chest_counters/gp)
+        && incoming().chestNo <= getAfter(/databases/$(database)/documents/chest_counters/gp).data.lastAssigned
+        && incoming().diff(existing()).affectedKeys().hasOnly(['chestNo', 'schoolName', 'udiseCode', 'updatedAt']);
+      allow delete: if isVerified() && isValidId(registryId) && isAdmin();
+    }
+
+    // -------------------------------------------------------------------------
+    // /circle_submissions/{submissionId} — Isolated Circle Level Submissions
+    // -------------------------------------------------------------------------
+    match /circle_submissions/{submissionId} {
+      allow get: if isVerified() && isValidId(submissionId) && (existing().submittedByUid == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (resource.data.submittedByUid == request.auth.uid || isAdmin());
+      allow create: if isVerified()
+        && isValidId(submissionId)
+        && isValidSubmission(incoming(), 'circle')
+        && incoming().submittedByUid == request.auth.uid
+        && incoming().status in ['draft', 'submitted']
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(submissionId)
+        && isValidSubmission(incoming(), 'circle')
+        && incoming().level == existing().level
+        && incoming().submittedByUid == existing().submittedByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['unitName', 'udiseCode', 'participantCount', 'status', 'updatedAt'])) ||
+          (
+            existing().submittedByUid == request.auth.uid
+            && existing().status != 'verified'
+            && incoming().status in ['draft', 'submitted', 'updated']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['unitName', 'udiseCode', 'participantCount', 'status', 'updatedAt'])
+          )
+        );
+      allow delete: if isVerified() && isValidId(submissionId) && isAdmin();
+    }
+
+    // -------------------------------------------------------------------------
+    // /gp_submissions/{submissionId} — Isolated GP Level Submissions
+    // -------------------------------------------------------------------------
+    match /gp_submissions/{submissionId} {
+      allow get: if isVerified() && isValidId(submissionId) && (existing().submittedByUid == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (resource.data.submittedByUid == request.auth.uid || isAdmin());
+      allow create: if isValidId(submissionId)
+        && isValidSubmission(incoming(), 'gp')
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isVerified()
+            && incoming().submittedByUid == request.auth.uid
+            && incoming().status in ['draft', 'submitted']
+          ) || (
+            incoming().status in ['submitted', 'updated']
+            && isValidActiveSchoolToken(
+              incoming().submittedByUid,
+              incoming().udiseCode,
+              incoming().unitName
+            )
+            && isSchoolEntryUnlocked(incoming().udiseCode)
+            && getAfter(/databases/$(database)/documents/school_access/$(incoming().udiseCode)).data.entryLocked == true
+          )
+        );
+      allow update: if isVerified()
+        && isValidId(submissionId)
+        && isValidSubmission(incoming(), 'gp')
+        && incoming().level == existing().level
+        && incoming().submittedByUid == existing().submittedByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['unitName', 'udiseCode', 'participantCount', 'status', 'updatedAt'])) ||
+          (
+            existing().submittedByUid == request.auth.uid
+            && existing().status != 'verified'
+            && incoming().status in ['draft', 'submitted', 'updated']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['unitName', 'udiseCode', 'participantCount', 'status', 'updatedAt'])
+          )
+        );
+      allow delete: if isVerified() && isValidId(submissionId) && isAdmin();
+    }
+
+    // -------------------------------------------------------------------------
+    // /circle_participants/{participantId} — Isolated Circle Level Participants
+    // -------------------------------------------------------------------------
+    match /circle_participants/{participantId} {
+      allow get: if isVerified() && isValidId(participantId) && (existing().submittedByUid == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (resource.data.submittedByUid == request.auth.uid || isAdmin());
+      allow create: if isVerified()
+        && isValidId(participantId)
+        && isValidParticipant(incoming(), 'circle')
+        && incoming().submittedByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/circle_submissions/$(incoming().submissionId))
+        && (
+          getAfter(/databases/$(database)/documents/circle_submissions/$(incoming().submissionId)).data.submittedByUid == request.auth.uid
+          || isAdmin()
+        )
+        && (
+          incoming().chestNo == 0 || (
+            existsAfter(/databases/$(database)/documents/circle_chest_registry/$(incoming().studentKey))
+            && getAfter(/databases/$(database)/documents/circle_chest_registry/$(incoming().studentKey)).data.chestNo == incoming().chestNo
+          )
+        );
+      allow update: if isVerified()
+        && isValidId(participantId)
+        && isValidParticipant(incoming(), 'circle')
+        && incoming().level == existing().level
+        && incoming().submissionId == existing().submissionId
+        && incoming().submittedByUid == existing().submittedByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Case 1: Admin school-wise Chest Number assignment (0 -> N) or delete-reschedule (old N -> new N)
+          (
+            isAdmin()
+            && incoming().chestNo >= 1
+            && incoming().studentKey == existing().studentKey
+            && existsAfter(/databases/$(database)/documents/circle_chest_registry/$(incoming().studentKey))
+            && getAfter(/databases/$(database)/documents/circle_chest_registry/$(incoming().studentKey)).data.chestNo == incoming().chestNo
+            && incoming().diff(existing()).affectedKeys().hasOnly(['chestNo', 'updatedAt'])
+          ) ||
+          // Case 2: Editing a pending entry (chestNo stays 0)
+          (
+            existing().chestNo == 0
+            && incoming().chestNo == 0
+            && (isAdmin() || existing().submittedByUid == request.auth.uid)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'studentKey', 'studentName', 'fatherName', 'dob', 'studentClass',
+              'schoolName', 'udiseCode', 'group', 'gender', 'events', 'updatedAt'
+            ])
+          ) ||
+          // Case 3: Editing an already-numbered entry (chestNo stays unchanged!)
+          (
+            existing().chestNo >= 1
+            && incoming().chestNo == existing().chestNo
+            && existsAfter(/databases/$(database)/documents/circle_chest_registry/$(incoming().studentKey))
+            && getAfter(/databases/$(database)/documents/circle_chest_registry/$(incoming().studentKey)).data.chestNo == existing().chestNo
+            && (isAdmin() || existing().submittedByUid == request.auth.uid)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'studentKey', 'studentName', 'fatherName', 'dob', 'studentClass',
+              'schoolName', 'udiseCode', 'group', 'gender', 'events', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isVerified() && isValidId(participantId) && (existing().submittedByUid == request.auth.uid || isAdmin());
+    }
+
+    // -------------------------------------------------------------------------
+    // /gp_participants/{participantId} — Isolated GP Level Participants
+    // -------------------------------------------------------------------------
+    match /gp_participants/{participantId} {
+      allow get: if isVerified() && isValidId(participantId) && (existing().submittedByUid == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (resource.data.submittedByUid == request.auth.uid || isAdmin());
+      allow create: if isValidId(participantId)
+        && isValidParticipant(incoming(), 'gp')
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/gp_submissions/$(incoming().submissionId))
+        && (
+          (
+            isVerified()
+            && incoming().submittedByUid == request.auth.uid
+            && (
+              getAfter(/databases/$(database)/documents/gp_submissions/$(incoming().submissionId)).data.submittedByUid == request.auth.uid
+              || isAdmin()
+            )
+            && (
+              incoming().chestNo == 0 || (
+                existsAfter(/databases/$(database)/documents/gp_chest_registry/$(incoming().studentKey))
+                && getAfter(/databases/$(database)/documents/gp_chest_registry/$(incoming().studentKey)).data.chestNo == incoming().chestNo
+              )
+            )
+          ) || (
+            incoming().chestNo == 0
+            && isValidActiveSchoolToken(
+              incoming().submittedByUid,
+              incoming().udiseCode,
+              incoming().schoolName
+            )
+            && isSchoolEntryUnlocked(incoming().udiseCode)
+            && getAfter(/databases/$(database)/documents/school_access/$(incoming().udiseCode)).data.entryLocked == true
+            && getAfter(/databases/$(database)/documents/gp_submissions/$(incoming().submissionId)).data.submittedByUid == incoming().submittedByUid
+            && getAfter(/databases/$(database)/documents/gp_submissions/$(incoming().submissionId)).data.udiseCode == incoming().udiseCode
+          )
+        );
+      allow update: if isValidId(participantId)
+        && isValidParticipant(incoming(), 'gp')
+        && incoming().level == existing().level
+        && incoming().updatedAt == request.time
+        && (
+          // Case 1: Admin school-wise Chest Number assignment (0 -> N) or rule-based reschedule (old N -> new N)
+          (
+            isVerified()
+            && isAdmin()
+            && incoming().createdAt == existing().createdAt
+            && incoming().submissionId == existing().submissionId
+            && incoming().submittedByUid == existing().submittedByUid
+            && incoming().chestNo >= 1
+            && existsAfter(/databases/$(database)/documents/gp_chest_registry/$(incoming().studentKey))
+            && getAfter(/databases/$(database)/documents/gp_chest_registry/$(incoming().studentKey)).data.chestNo == incoming().chestNo
+            && incoming().diff(existing()).affectedKeys().hasOnly(['chestNo', 'studentKey', 'updatedAt'])
+          ) ||
+          // Case 2: Admin/owner editing a pending entry (chestNo stays 0)
+          (
+            isVerified()
+            && incoming().createdAt == existing().createdAt
+            && incoming().submissionId == existing().submissionId
+            && incoming().submittedByUid == existing().submittedByUid
+            && existing().chestNo == 0
+            && incoming().chestNo == 0
+            && (isAdmin() || existing().submittedByUid == request.auth.uid)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'studentKey', 'studentName', 'fatherName', 'dob', 'studentClass',
+              'schoolName', 'udiseCode', 'group', 'gender', 'events', 'updatedAt'
+            ])
+          ) ||
+          // Case 3: Admin/owner editing an already-numbered entry (chestNo stays unchanged!)
+          (
+            isVerified()
+            && incoming().createdAt == existing().createdAt
+            && incoming().submissionId == existing().submissionId
+            && incoming().submittedByUid == existing().submittedByUid
+            && existing().chestNo >= 1
+            && incoming().chestNo == existing().chestNo
+            && existsAfter(/databases/$(database)/documents/gp_chest_registry/$(incoming().studentKey))
+            && getAfter(/databases/$(database)/documents/gp_chest_registry/$(incoming().studentKey)).data.chestNo == existing().chestNo
+            && (isAdmin() || existing().submittedByUid == request.auth.uid)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'studentKey', 'studentName', 'fatherName', 'dob', 'studentClass',
+              'schoolName', 'udiseCode', 'group', 'gender', 'events', 'updatedAt'
+            ])
+          ) ||
+          // Case 4: School portal updating its own entry after Admin explicitly unlocks the school (chestNo stays strictly unchanged!)
+          (
+            incoming().chestNo == existing().chestNo
+            && incoming().udiseCode == existing().udiseCode
+            && incoming().schoolName == existing().schoolName
+            && (
+              incoming().createdAt == existing().createdAt ||
+              (existing().chestNo == 0 && incoming().createdAt == request.time)
+            )
+            && isValidActiveSchoolToken(
+              incoming().submittedByUid,
+              incoming().udiseCode,
+              incoming().schoolName
+            )
+            && isSchoolEntryUnlocked(incoming().udiseCode)
+            && existsAfter(/databases/$(database)/documents/gp_submissions/$(incoming().submissionId))
+            && getAfter(/databases/$(database)/documents/school_access/$(incoming().udiseCode)).data.entryLocked == true
+            && (
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'submissionId', 'submittedByUid', 'studentKey', 'studentName', 'fatherName',
+                'dob', 'studentClass', 'group', 'gender', 'events', 'updatedAt'
+              ]) ||
+              (
+                existing().chestNo == 0
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'submissionId', 'submittedByUid', 'studentKey', 'studentName', 'fatherName',
+                  'dob', 'studentClass', 'group', 'gender', 'events', 'createdAt', 'updatedAt'
+                ])
+              )
+            )
+          )
+        );
+      allow delete: if isValidId(participantId)
+        && (
+          (isVerified() && (existing().submittedByUid == request.auth.uid || isAdmin())) ||
+          // Unlocked school removing an old row atomically while re-locking school_access (Admin Console auto-reschedules Chest Nos.)
+          (
+            isSchoolEntryUnlocked(existing().udiseCode)
+            && getAfter(/databases/$(database)/documents/school_access/$(existing().udiseCode)).data.entryLocked == true
+            && getAfter(/databases/$(database)/documents/school_access/$(existing().udiseCode)).data.updatedAt == request.time
+          )
+        );
+    }
+
+    // -------------------------------------------------------------------------
+    // /circle_results/{resultId} — Admin-Only Circle Level Results
+    // -------------------------------------------------------------------------
+    match /circle_results/{resultId} {
+      allow get: if isVerified() && isValidId(resultId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isVerified()
+        && isValidId(resultId)
+        && isValidEventResult(incoming(), 'circle')
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isVerified()
+        && isValidId(resultId)
+        && isValidEventResult(incoming(), 'circle')
+        && incoming().level == existing().level
+        && incoming().group == existing().group
+        && incoming().gender == existing().gender
+        && incoming().eventId == existing().eventId
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time
+        && isAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'firstParticipantId', 'secondParticipantId', 'thirdParticipantId',
+          'submittedFirstId', 'submittedSecondId', 'submittedThirdId',
+          'fourthParticipantId', 'fifthParticipantId', 'sixthParticipantId', 'seventhParticipantId',
+          'officialSaved', 'updatedByUid', 'updatedAt'
+        ]);
+      allow delete: if isVerified() && isValidId(resultId) && isAdmin();
+    }
+
+    // -------------------------------------------------------------------------
+    // /gp_results/{resultId} — Admin-Only GP Level Results (1st–7th)
+    // -------------------------------------------------------------------------
+    match /gp_results/{resultId} {
+      allow get: if isVerified() && isValidId(resultId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isVerified()
+        && isValidId(resultId)
+        && isValidEventResult(incoming(), 'gp')
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isVerified()
+        && isValidId(resultId)
+        && isValidEventResult(incoming(), 'gp')
+        && incoming().level == existing().level
+        && incoming().group == existing().group
+        && incoming().gender == existing().gender
+        && incoming().eventId == existing().eventId
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time
+        && isAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'firstParticipantId', 'secondParticipantId', 'thirdParticipantId',
+          'submittedFirstId', 'submittedSecondId', 'submittedThirdId',
+          'fourthParticipantId', 'fifthParticipantId', 'sixthParticipantId', 'seventhParticipantId',
+          'officialSaved', 'updatedByUid', 'updatedAt'
+        ]);
+      allow delete: if isVerified() && isValidId(resultId) && isAdmin();
+    }
+  }
+}

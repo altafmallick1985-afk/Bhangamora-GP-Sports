@@ -1,0 +1,99 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-display: 'Barlow Condensed', 'Hind Siliguri', sans-serif;
+    --font-sans: 'Plus Jakarta Sans', 'Hind Siliguri', sans-serif;
+    --font-bengali: 'Hind Siliguri', 'Plus Jakarta Sans', sans-serif;
+    --font-mono: 'IBM Plex Mono', monospace;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    color: #0f172a;
+    background-color: #f8fafc;
+  }
+
+  html[lang="bn"] body {
+    font-family: var(--font-bengali);
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+html[lang="bn"] .font-display {
+  font-family: var(--font-bengali);
+  letter-spacing: 0;
+}
+
+.font-mono-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Enforce crisp full border lines on every table cell across the app */
+table {
+  border-collapse: collapse;
+}
+
+table th,
+table td {
+  border: 1px solid #94a3b8;
+}
+
+@media print {
+  @page {
+    margin: 12mm;
+  }
+
+  html,
+  body {
+    margin: 0 !important;
+    padding: 0 !important;
+    background-color: #ffffff !important;
+    color: #0f172a !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  table,
+  table th,
+  table td {
+    border: 1px solid #475569 !important;
+  }
+
+  .certificate-print-sheet {
+    width: 297mm !important;
+    height: 209mm !important;
+    max-width: none !important;
+    min-width: 0 !important;
+    aspect-ratio: auto !important;
+    margin: 0 !important;
+    padding: 9mm !important;
+    box-sizing: border-box !important;
+    overflow: hidden !important;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .certificate-print-page {
+    width: 297mm;
+    height: 209mm;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: hidden;
+    break-after: page;
+    page-break-after: always;
+  }
+
+  .certificate-print-page:last-child {
+    break-after: auto;
+    page-break-after: auto;
+  }
+}

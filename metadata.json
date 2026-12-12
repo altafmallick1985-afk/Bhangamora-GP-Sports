@@ -1,0 +1,6 @@
+{
+  "name": "BHANGAMORA GP SPORTS",
+  "description": "Primary School Sports Competition Management System for Circle Level and Gram Panchayat (GP) Level competitions with Bengali and English support.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

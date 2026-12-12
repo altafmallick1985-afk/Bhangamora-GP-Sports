@@ -1,0 +1,649 @@
+{
+  "entities": {
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authorized administrator account permitted to manage Circle Level and GP Level competitions.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "displayName", "role", "createdAt"]
+    },
+    "CompetitionConfig": {
+      "title": "CompetitionConfig",
+      "description": "Public non-PII annual competition and certificate configuration (Year, Venue, Date, and entry toggles) set once per year by admin.",
+      "type": "object",
+      "properties": {
+        "seasonYear": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 16
+        },
+        "certificateVenue": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 160
+        },
+        "certificateDate": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 64
+        },
+        "circleEntryOpen": {
+          "type": "boolean"
+        },
+        "gpEntryOpen": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["seasonYear", "certificateVenue", "certificateDate", "circleEntryOpen", "gpEntryOpen", "updatedAt"]
+    },
+    "ChestCounter": {
+      "title": "ChestCounter",
+      "description": "Strictly monotonic serial Chest Number counter maintained separately for GP Level and Circle Level.",
+      "type": "object",
+      "properties": {
+        "level": {
+          "type": "string",
+          "enum": ["circle", "gp"]
+        },
+        "lastAssigned": {
+          "type": "number"
+        },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["level", "lastAssigned", "updatedByUid", "updatedAt"]
+    },
+    "ChestRegistryEntry": {
+      "title": "ChestRegistryEntry",
+      "description": "Permanent mapping from deterministic normalized (Participant Name + Father Name + School Name) identity key to a unique Chest Number within one competition level.",
+      "type": "object",
+      "properties": {
+        "level": {
+          "type": "string",
+          "enum": ["circle", "gp"]
+        },
+        "studentKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "chestNo": {
+          "type": "number"
+        },
+        "schoolName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "udiseCode": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 32
+        },
+        "createdByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["level", "studentKey", "chestNo", "schoolName", "udiseCode", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "Submission": {
+      "title": "Submission",
+      "description": "A competition school submission record belonging strictly to either Circle Level or GP Level.",
+      "type": "object",
+      "properties": {
+        "level": {
+          "type": "string",
+          "enum": ["circle", "gp"]
+        },
+        "submittedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "unitName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "udiseCode": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 32
+        },
+        "participantCount": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["draft", "submitted", "updated", "verified"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["level", "submittedByUid", "unitName", "udiseCode", "participantCount", "status", "createdAt", "updatedAt"]
+    },
+    "Participant": {
+      "title": "Participant",
+      "description": "A primary school student entry for a specific competition level (Circle or GP) with a permanently stored automatic Chest Number.",
+      "type": "object",
+      "properties": {
+        "level": {
+          "type": "string",
+          "enum": ["circle", "gp"]
+        },
+        "submissionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "submittedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "chestNo": {
+          "type": "number"
+        },
+        "studentKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "fatherName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "dob": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 32
+        },
+        "studentClass": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 16
+        },
+        "schoolName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 160
+        },
+        "udiseCode": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 32
+        },
+        "group": {
+          "type": "string",
+          "enum": ["A", "B", "C", "D", "E"]
+        },
+        "gender": {
+          "type": "string",
+          "enum": ["boys", "girls"]
+        },
+        "events": {
+          "type": "array",
+          "description": "Bounded list of selected sports event IDs (max 2 Track/Field events per participant; max 1 if Yoga or Gymnastics)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "level",
+        "submissionId",
+        "submittedByUid",
+        "chestNo",
+        "studentKey",
+        "studentName",
+        "fatherName",
+        "dob",
+        "studentClass",
+        "schoolName",
+        "udiseCode",
+        "group",
+        "gender",
+        "events",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "EventResult": {
+      "title": "EventResult",
+      "description": "Two-stage event result record: submitted First through Seventh positions from Event-wise Lists and finalized Official 1st, 2nd, and 3rd results.",
+      "type": "object",
+      "properties": {
+        "level": {
+          "type": "string",
+          "enum": ["circle", "gp"]
+        },
+        "group": {
+          "type": "string",
+          "enum": ["A", "B", "C", "D", "E"]
+        },
+        "gender": {
+          "type": "string",
+          "enum": ["boys", "girls"]
+        },
+        "eventId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "firstParticipantId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "secondParticipantId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "thirdParticipantId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "submittedFirstId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "submittedSecondId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "submittedThirdId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "fourthParticipantId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "fifthParticipantId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "sixthParticipantId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "seventhParticipantId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "officialSaved": {
+          "type": "boolean"
+        },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "level",
+        "group",
+        "gender",
+        "eventId",
+        "firstParticipantId",
+        "secondParticipantId",
+        "thirdParticipantId",
+        "submittedFirstId",
+        "submittedSecondId",
+        "submittedThirdId",
+        "fourthParticipantId",
+        "fifthParticipantId",
+        "sixthParticipantId",
+        "seventhParticipantId",
+        "officialSaved",
+        "updatedByUid",
+        "updatedAt"
+      ]
+    },
+    "SchoolAccess": {
+      "title": "SchoolAccess",
+      "description": "Public non-sensitive status metadata for each primary school's entry login access (no passwords or hashes stored).",
+      "type": "object",
+      "properties": {
+        "udiseCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "schoolName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "passwordSet": {
+          "type": "boolean"
+        },
+        "entryLocked": {
+          "type": "boolean"
+        },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["udiseCode", "schoolName", "enabled", "passwordSet", "entryLocked", "updatedByUid", "updatedAt"]
+    },
+    "SchoolEntryReceipt": {
+      "title": "SchoolEntryReceipt",
+      "description": "Private non-listable snapshot of a school's submitted entries keyed by its PBKDF2 school token ID so the school can view and download its Entry PDF after Final Submit.",
+      "type": "object",
+      "properties": {
+        "udiseCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "schoolName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "submissionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "submittedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "participantCount": {
+          "type": "number"
+        },
+        "entries": {
+          "type": "array",
+          "description": "Bounded list (max 40) of submitted participant entries for PDF generation and unlock editing."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["udiseCode", "schoolName", "submissionId", "submittedByUid", "participantCount", "entries", "updatedAt"]
+    },
+    "SchoolAuthToken": {
+      "title": "SchoolAuthToken",
+      "description": "PBKDF2-derived school verification document keyed by deterministic token ID; non-listable by non-admins so hashes are never exposed.",
+      "type": "object",
+      "properties": {
+        "udiseCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "schoolName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["udiseCode", "schoolName", "enabled", "updatedByUid", "updatedAt"]
+    },
+    "AdminAccessConfig": {
+      "title": "AdminAccessConfig",
+      "description": "Non-sensitive toggle indicating whether Admin Login ID & Password verification is configured.",
+      "type": "object",
+      "properties": {
+        "credentialsEnabled": {
+          "type": "boolean"
+        },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["credentialsEnabled", "updatedByUid", "updatedAt"]
+    },
+    "AdminAuthToken": {
+      "title": "AdminAuthToken",
+      "description": "PBKDF2-derived admin credential verification document keyed by deterministic token ID; non-listable by non-admins.",
+      "type": "object",
+      "properties": {
+        "loginId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["loginId", "enabled", "updatedByUid", "updatedAt"]
+    },
+    "AdminPanelLock": {
+      "title": "AdminPanelLock",
+      "description": "Salted scrypt hash of the Admin Panel unlock password. Readable and writable exclusively by authorized admins.",
+      "type": "object",
+      "properties": {
+        "salt": {
+          "type": "string",
+          "minLength": 16,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]+$"
+        },
+        "hash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 128,
+          "pattern": "^[a-f0-9]+$"
+        },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["salt", "hash", "updatedByUid", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Authorized admin records. Readable only by owner or bootstrapped admin; writable only by admin."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/CompetitionConfig" },
+      "description": "Public competition metadata and entry window toggles."
+    },
+    "/school_access/{udiseCode}": {
+      "schema": { "$ref": "#/entities/SchoolAccess" },
+      "description": "Per-school entry access and Final Submit lock flags (enabled/passwordSet/entryLocked) controlled by Admin."
+    },
+    "/school_entry_receipts/{tokenId}": {
+      "schema": { "$ref": "#/entities/SchoolEntryReceipt" },
+      "description": "Private non-listable snapshot of each school's Final Submitted entries for viewing and PDF download."
+    },
+    "/school_auth_tokens/{tokenId}": {
+      "schema": { "$ref": "#/entities/SchoolAuthToken" },
+      "description": "PBKDF2-keyed school login verification records. Get by exact token ID only; list/write restricted to Admin."
+    },
+    "/admin_access_config/{configId}": {
+      "schema": { "$ref": "#/entities/AdminAccessConfig" },
+      "description": "Non-sensitive admin login credential status flag. Writable only by Admin."
+    },
+    "/admin_auth_tokens/{tokenId}": {
+      "schema": { "$ref": "#/entities/AdminAuthToken" },
+      "description": "PBKDF2-keyed admin Login ID & Password verification records. Get by exact token ID only; list/write restricted to Admin."
+    },
+    "/admin_panel_lock/{lockId}": {
+      "schema": { "$ref": "#/entities/AdminPanelLock" },
+      "description": "Admin-only salted scrypt password hash controlling unlock access to the Admin Panel tab."
+    },
+    "/chest_counters/{levelId}": {
+      "schema": { "$ref": "#/entities/ChestCounter" },
+      "description": "Separate monotonic serial Chest Number counters for GP Level ('gp') and Circle Level ('circle'). Never decremented or deleted."
+    },
+    "/circle_chest_registry/{registryId}": {
+      "schema": { "$ref": "#/entities/ChestRegistryEntry" },
+      "description": "Permanent Circle Level mapping from normalized student identity hash to serial Chest Number."
+    },
+    "/gp_chest_registry/{registryId}": {
+      "schema": { "$ref": "#/entities/ChestRegistryEntry" },
+      "description": "Permanent GP Level mapping from normalized student identity hash to serial Chest Number."
+    },
+    "/circle_submissions/{submissionId}": {
+      "schema": { "$ref": "#/entities/Submission" },
+      "description": "Circle Level submission batches (isolated from GP Level)."
+    },
+    "/gp_submissions/{submissionId}": {
+      "schema": { "$ref": "#/entities/Submission" },
+      "description": "GP Level submission batches (isolated from Circle Level)."
+    },
+    "/circle_participants/{participantId}": {
+      "schema": { "$ref": "#/entities/Participant" },
+      "description": "Circle Level participant entries with permanent immutable Chest Numbers (isolated from GP Level)."
+    },
+    "/gp_participants/{participantId}": {
+      "schema": { "$ref": "#/entities/Participant" },
+      "description": "GP Level participant entries with permanent immutable Chest Numbers (isolated from Circle Level)."
+    },
+    "/circle_results/{resultId}": {
+      "schema": { "$ref": "#/entities/EventResult" },
+      "description": "Circle Level official 1st/2nd/3rd event results."
+    },
+    "/gp_results/{resultId}": {
+      "schema": { "$ref": "#/entities/EventResult" },
+      "description": "GP Level official 1st/2nd/3rd event results."
+    }
+  }
+}
