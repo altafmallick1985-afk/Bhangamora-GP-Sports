@@ -307,7 +307,7 @@ export function AdminLoginPage({ onNavigate }: AdminLoginPageProps) {
                     <button
                       type="submit"
                       disabled={authBusy}
-                      className="w-full inline-flex items-center justify-center gap-2 px-6 py-3.5 min-h-[48px] text-sm sm:text-base font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors disabled:opacity-50"
+                      className="w-full inline-flex items-center justify-center gap-2 px-6 py-3.5 min-h-[48px] text-sm sm:text-base font-semibold text-white bg-orange-600 hover:bg-orange-500 rounded-lg transition-colors disabled:opacity-50"
                     >
                       <ShieldCheck className="w-5 h-5 shrink-0" />
                       <span>{authBusy ? t.adminLogin.signingIn : t.adminLogin.signInBtn}</span>

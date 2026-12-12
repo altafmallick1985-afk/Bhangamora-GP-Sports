@@ -5,6 +5,7 @@ import {
   linkWithCredential,
   onAuthStateChanged,
   reauthenticateWithCredential,
+  reauthenticateWithPopup,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
@@ -163,7 +164,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           const status = await fetchAdminConsoleAuthStatus(adminConsoleTokenRef.current);
           if (!active || authEpochRef.current !== currentEpoch) return;
           updatePasswordSet(status.passwordSet);
-          if (!status.unlocked && !adminConsoleTokenRef.current) {
+          if (status.unlocked && status.consoleToken) {
+            updateConsoleToken(status.consoleToken);
+          } else if (!status.unlocked && !adminConsoleTokenRef.current) {
             updateConsoleToken(null);
           }
         } catch (statusErr) {
@@ -202,15 +205,32 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setAuthBusy(true);
       setAuthError(null);
       try {
-        // Case 1: Browser already has a verified admin session and Admin Password is set in Admin Panel
-        if (auth.currentUser && isAdmin && adminConsolePasswordSetRef.current) {
+        // Case 1: Current browser still has a locked Google admin session before Firebase password was linked
+        if (
+          auth.currentUser &&
+          isAdmin &&
+          !hasPasswordProviderRef.current &&
+          adminConsolePasswordSetRef.current
+        ) {
           const result = await unlockAdminConsoleWithPasswordApi(password);
           updatePasswordSet(result.passwordSet);
           updateConsoleToken(result.consoleToken);
+
+          // Automatically link this verified password to Firebase Auth in the background so it works on all deployed/mobile browsers!
+          const currentUser = auth.currentUser;
+          if (currentUser && currentUser.email && password.length >= 6) {
+            try {
+              const cred = EmailAuthProvider.credential(currentUser.email, password);
+              await linkWithCredential(currentUser, cred);
+              syncPasswordProviderFlag(auth.currentUser);
+            } catch {
+              // Silent fallback: admin can also re-save once in Admin Panel if recent-login is required
+            }
+          }
           return { ok: true };
         }
 
-        // Case 2: New browser / mobile / deployed URL -> sign in directly with Firebase Email/Password
+        // Case 2: Standard Firebase Email/Password sign-in (works on deployed URLs, mobile, and all browsers!)
         if (password.length < 6 || password.length > 128) {
           return {
             ok: false,
@@ -225,7 +245,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         );
         syncPasswordProviderFlag(credential.user);
 
-        // Issue server console session token so Admin Dashboard opens immediately without re-prompting
         try {
           const session = await issueConsoleSessionFromPasswordLoginApi();
           updatePasswordSet(true);
@@ -250,7 +269,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           code === 'auth/user-not-found'
         ) {
           friendlyError =
-            'Incorrect Admin Password. If you have not set your password yet, open First-time setup below.';
+            'Incorrect Admin Password. If you have not linked your password yet, tap "First-time password setup or forgot password?" below to set it.';
         }
         setAuthError(friendlyError);
         return { ok: false, error: friendlyError, code };
@@ -269,7 +288,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       currentPassword?: string,
     ): Promise<AdminAuthActionResult> => {
       try {
-        // 1. Always save server-verified scrypt password hash first (works immediately on current browser)
+        // 1. Save server-verified scrypt hash
         const result = await saveAdminConsolePasswordApi({
           password,
           confirmPassword,
@@ -279,7 +298,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         updatePasswordSet(result.passwordSet);
         updateConsoleToken(result.consoleToken);
 
-        // 2. Also link/update Firebase Auth password so the exact same password works on deployed/mobile browsers
+        // 2. Link or update Firebase Auth password so it works on all deployed & mobile browsers
         const currentUser = auth.currentUser;
         if (!currentUser || !currentUser.email) {
           return { ok: true, firebaseSynced: false };
@@ -288,10 +307,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const alreadyLinked = currentUser.providerData.some(
           (provider) => provider.providerId === 'password',
         );
+
         try {
           if (!alreadyLinked) {
             const cred = EmailAuthProvider.credential(currentUser.email, password);
-            await linkWithCredential(currentUser, cred);
+            try {
+              await linkWithCredential(currentUser, cred);
+            } catch (linkErr) {
+              const linkCode = extractFirebaseErrorCode(linkErr);
+              if (linkCode === 'auth/requires-recent-login') {
+                // Re-authenticate the existing Google owner session once and immediately link the password
+                await reauthenticateWithPopup(currentUser, googleProvider);
+                await linkWithCredential(currentUser, cred);
+              } else if (linkCode === 'auth/provider-already-linked') {
+                await updatePassword(currentUser, password);
+              } else {
+                throw linkErr;
+              }
+            }
           } else {
             if (currentPassword && currentPassword.length > 0) {
               const reauthCred = EmailAuthProvider.credential(currentUser.email, currentPassword);
@@ -299,6 +332,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             }
             await updatePassword(currentUser, password);
           }
+
+          await currentUser.reload();
           syncPasswordProviderFlag(auth.currentUser);
           return { ok: true, firebaseSynced: true };
         } catch (fbErr) {
@@ -319,7 +354,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
               code,
             };
           }
-          return { ok: true, firebaseSynced: false, code };
+          if (code === 'auth/invalid-credential' || code === 'auth/wrong-password') {
+            return {
+              ok: false,
+              code,
+              error: 'Current Admin Password is incorrect.',
+            };
+          }
+          return {
+            ok: false,
+            code,
+            error:
+              fbErr instanceof Error
+                ? fbErr.message
+                : 'Could not sync Admin Password with Firebase Authentication.',
+          };
         }
       } catch (error) {
         return {
@@ -363,7 +412,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       let message = error instanceof Error ? error.message : 'Authentication failed.';
       if (code === 'auth/unauthorized-domain') {
         const host = window.location.hostname;
-        message = `This deployed domain (${host}) is not listed in Firebase Authorized Domains yet. Add "${host}" in Firebase Console → Authentication → Settings → Authorized domains, or enable Email/Password sign-in for password-only login on all domains.`;
+        message = `Use "Send Setup / Reset Link" above to set your password directly on this deployed domain (${host}) without needing Google sign-in.`;
       }
       setAuthError(message);
       return { ok: false, error: message, code };

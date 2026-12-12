@@ -3,6 +3,7 @@ import { auth } from './firebase';
 export interface AdminConsoleAuthStatus {
   passwordSet: boolean;
   unlocked: boolean;
+  consoleToken?: string;
   expiresAt: number | null;
 }
 

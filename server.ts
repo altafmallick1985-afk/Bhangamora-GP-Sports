@@ -624,6 +624,19 @@ async function startServer(): Promise<void> {
     next();
   });
 
+  function getVerifiedFirebaseSignInProvider(idToken: string): string {
+    try {
+      const parts = idToken.split('.');
+      if (parts.length !== 3) return '';
+      const payload = JSON.parse(
+        Buffer.from(parts[1], 'base64url').toString('utf-8'),
+      ) as { firebase?: { sign_in_provider?: string } };
+      return String(payload.firebase?.sign_in_provider ?? '');
+    } catch {
+      return '';
+    }
+  }
+
   app.get('/api/admin-console-auth/status', async (req: Request, res: Response) => {
     const caller = await verifyFirebaseAdminCaller(req);
     if (!caller) {
@@ -632,14 +645,27 @@ async function startServer(): Promise<void> {
     }
 
     pruneExpiredState();
-    const session = verifyConsoleToken(getConsoleTokenHeader(req), caller.uid);
+    const existingSession = verifyConsoleToken(getConsoleTokenHeader(req), caller.uid);
+    const signInProvider = getVerifiedFirebaseSignInProvider(caller.idToken);
 
     try {
       const stored = await readStoredLockHash(caller.idToken, 'login');
+      // If caller authenticated directly via Firebase Email/Password, auto-issue a session token
+      if (!existingSession && signInProvider === 'password') {
+        const issued = issueConsoleSession(caller.uid);
+        res.json({
+          passwordSet: true,
+          unlocked: true,
+          consoleToken: issued.consoleToken,
+          expiresAt: issued.expiresAt,
+        });
+        return;
+      }
+
       res.json({
         passwordSet: stored !== null,
-        unlocked: Boolean(session),
-        expiresAt: session ? session.expiresAt : null,
+        unlocked: Boolean(existingSession),
+        expiresAt: existingSession ? existingSession.expiresAt : null,
       });
     } catch (error) {
       const msg = error instanceof Error ? error.message : 'Unable to check Admin Login status.';
@@ -804,20 +830,7 @@ async function startServer(): Promise<void> {
         return;
       }
 
-      // caller.idToken was already verified server-side via Google Identity Toolkit accounts:lookup
-      let signInProvider = '';
-      try {
-        const parts = caller.idToken.split('.');
-        if (parts.length === 3) {
-          const payload = JSON.parse(
-            Buffer.from(parts[1], 'base64url').toString('utf-8'),
-          ) as { firebase?: { sign_in_provider?: string } };
-          signInProvider = String(payload.firebase?.sign_in_provider ?? '');
-        }
-      } catch {
-        signInProvider = '';
-      }
-
+      const signInProvider = getVerifiedFirebaseSignInProvider(caller.idToken);
       if (signInProvider !== 'password') {
         res.status(403).json({
           error: 'Password sign-in required to unlock the Admin Console.',
