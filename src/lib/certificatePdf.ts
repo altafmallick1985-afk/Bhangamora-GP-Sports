@@ -1,6 +1,11 @@
 import { jsPDF } from 'jspdf';
 import type { CertificateRecordItem } from '../components/CertificateSheet';
 import { SPORTS_EVENTS } from '../data/events';
+import {
+  DEFAULT_CERTIFICATE_TEMPLATE,
+  getCertificateTheme,
+  type CertificateTemplateConfig,
+} from './certificateTemplate';
 
 const POSITION_TEXT: Record<'1st' | '2nd' | '3rd', string> = {
   '1st': 'First (1st)',
@@ -24,7 +29,13 @@ interface RichSegment {
   minWidth?: number;
 }
 
-function drawDottedLine(doc: jsPDF, x1: number, y: number, x2: number, color: [number, number, number]) {
+function drawDottedLine(
+  doc: jsPDF,
+  x1: number,
+  y: number,
+  x2: number,
+  color: [number, number, number],
+) {
   doc.setDrawColor(color[0], color[1], color[2]);
   doc.setLineWidth(0.28);
   const step = 1.4;
@@ -170,16 +181,37 @@ function drawRichParagraph(
   return y;
 }
 
+function drawFittedCenteredText(
+  doc: jsPDF,
+  text: string,
+  centerX: number,
+  y: number,
+  maxWidth: number,
+  initialSize: number,
+  minSize: number,
+): number {
+  let size = initialSize;
+  doc.setFontSize(size);
+  while (size > minSize && doc.getTextWidth(text) > maxWidth) {
+    size -= 0.5;
+    doc.setFontSize(size);
+  }
+  doc.text(text, centerX, y, { align: 'center' });
+  return doc.getTextWidth(text);
+}
+
 function renderCertificatePage(
   doc: jsPDF,
   record: CertificateRecordItem,
   venue: string,
   eventDate: string,
   year: string,
+  template: CertificateTemplateConfig = DEFAULT_CERTIFICATE_TEMPLATE,
 ) {
   const pageW = 297;
   const pageH = 210;
   const centerX = pageW / 2;
+  const theme = getCertificateTheme(template.theme);
 
   const trimmedYear = year.trim() || '2026';
   const trimmedVenue = venue.trim();
@@ -193,66 +225,77 @@ function renderCertificatePage(
   const categoryDisplay = `Group ${record.group} (${record.gender === 'boys' ? 'Boys' : 'Girls'})`;
   const eventDisplay = SPORTS_EVENTS[record.eventId]?.nameEn ?? record.eventId;
 
+  const orgTitle = (
+    template.organizationTitle.trim() || DEFAULT_CERTIFICATE_TEMPLATE.organizationTitle
+  ).toUpperCase();
+  const compTitle = (
+    template.competitionTitle.trim() || DEFAULT_CERTIFICATE_TEMPLATE.competitionTitle
+  ).toUpperCase();
+  const certTitle = (
+    template.certificateTitle.trim() || DEFAULT_CERTIFICATE_TEMPLATE.certificateTitle
+  ).toUpperCase();
+  const sub1 = template.subtitleLine1.trim();
+  const sub2 = template.subtitleLine2.trim();
+  const sectionHeading = (
+    template.sectionHeading.trim() || DEFAULT_CERTIFICATE_TEMPLATE.sectionHeading
+  ).toUpperCase();
+  const circleName = template.circleName.trim();
+  const recognitionLine = template.recognitionLine.trim();
+
   // White background
   doc.setFillColor(255, 255, 255);
   doc.rect(0, 0, pageW, pageH, 'F');
 
-  // Double gold/ochre official border frame
-  doc.setDrawColor(156, 111, 11);
+  // Double official border frame
+  doc.setDrawColor(theme.borderRgb[0], theme.borderRgb[1], theme.borderRgb[2]);
   doc.setLineWidth(0.85);
   doc.rect(10, 10, pageW - 20, pageH - 20);
   doc.setLineWidth(0.45);
   doc.rect(12, 12, pageW - 24, pageH - 24);
 
-  // Header: BHANGAMORA GRAM PANCHAYAT
+  // Header: Organization Title
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(22);
-  doc.setTextColor(142, 91, 0);
-  const title1 = 'BHANGAMORA GRAM PANCHAYAT';
-  doc.text(title1, centerX, 27, { align: 'center' });
-  const t1w = doc.getTextWidth(title1);
-  doc.setDrawColor(142, 91, 0);
+  doc.setTextColor(theme.orgTitleRgb[0], theme.orgTitleRgb[1], theme.orgTitleRgb[2]);
+  const t1w = drawFittedCenteredText(doc, orgTitle, centerX, 27, pageW - 44, 22, 13);
+  doc.setDrawColor(theme.orgTitleRgb[0], theme.orgTitleRgb[1], theme.orgTitleRgb[2]);
   doc.setLineWidth(0.55);
   doc.line(centerX - t1w / 2, 28.8, centerX + t1w / 2, 28.8);
 
-  // ANNUAL SPORTS COMPETITION -YEAR
-  doc.setFontSize(15.5);
-  doc.setTextColor(15, 52, 92);
-  doc.text(`ANNUAL SPORTS COMPETITION -${trimmedYear}`, centerX, 36.5, { align: 'center' });
+  // Competition Title -YEAR
+  doc.setTextColor(theme.headingRgb[0], theme.headingRgb[1], theme.headingRgb[2]);
+  drawFittedCenteredText(
+    doc,
+    `${compTitle} -${trimmedYear}`,
+    centerX,
+    36.5,
+    pageW - 44,
+    15.5,
+    10.5,
+  );
 
-  // CERTIFICATE OF ACHIEVEMENT
-  doc.setFontSize(14);
-  doc.setTextColor(168, 108, 0);
-  const title3 = 'CERTIFICATE OF ACHIEVEMENT';
-  doc.text(title3, centerX, 44, { align: 'center' });
-  const t3w = doc.getTextWidth(title3);
-  doc.setDrawColor(168, 108, 0);
+  // Certificate Banner Title
+  doc.setTextColor(theme.accentRgb[0], theme.accentRgb[1], theme.accentRgb[2]);
+  const t3w = drawFittedCenteredText(doc, certTitle, centerX, 44, pageW - 44, 14, 10);
+  doc.setDrawColor(theme.accentRgb[0], theme.accentRgb[1], theme.accentRgb[2]);
   doc.setLineWidth(0.45);
   doc.line(centerX - t3w / 2, 45.6, centerX + t3w / 2, 45.6);
 
   // Subtitle
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9.5);
   doc.setTextColor(71, 85, 105);
-  doc.text(
-    '(For the Students of Primary and Junior Basic Schools and Shishu Shiksha Kendras',
-    centerX,
-    51.8,
-    { align: 'center' },
-  );
-  doc.text(
-    'under Bhangamora Gram Panchayat, including Children with Special Needs)',
-    centerX,
-    56.4,
-    { align: 'center' },
-  );
+  if (sub1) {
+    drawFittedCenteredText(doc, sub1, centerX, 51.8, pageW - 44, 9.5, 7);
+  }
+  if (sub2) {
+    drawFittedCenteredText(doc, sub2, centerX, 56.4, pageW - 44, 9.5, 7);
+  }
 
-  // Venue & Date Gold Box
+  // Venue & Date Box
   const boxX = 24;
   const boxY = 61;
   const boxW = pageW - 48;
   const boxH = 10.5;
-  doc.setDrawColor(179, 130, 28);
+  doc.setDrawColor(theme.boxBorderRgb[0], theme.boxBorderRgb[1], theme.boxBorderRgb[2]);
   doc.setLineWidth(0.35);
   doc.rect(boxX, boxY, boxW, boxH);
   doc.line(centerX, boxY, centerX, boxY + boxH);
@@ -261,11 +304,11 @@ function renderCertificatePage(
   const boxTextY = boxY + 6.9;
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10.5);
-  doc.setTextColor(97, 66, 0);
+  doc.setTextColor(theme.boxLabelRgb[0], theme.boxLabelRgb[1], theme.boxLabelRgb[2]);
   doc.text('Venue:', boxX + 8, boxTextY);
   const venueLineStart = boxX + 23;
   const venueLineEnd = centerX - 8;
-  drawDottedLine(doc, venueLineStart, boxTextY + 1, venueLineEnd, [92, 61, 0]);
+  drawDottedLine(doc, venueLineStart, boxTextY + 1, venueLineEnd, theme.dottedRgb);
   if (trimmedVenue) {
     let vSize = 10.5;
     doc.setFont('helvetica', 'bold');
@@ -281,11 +324,11 @@ function renderCertificatePage(
   // Date inside right box
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10.5);
-  doc.setTextColor(97, 66, 0);
+  doc.setTextColor(theme.boxLabelRgb[0], theme.boxLabelRgb[1], theme.boxLabelRgb[2]);
   doc.text('Date:', centerX + 12, boxTextY);
   const dateLineStart = centerX + 24;
   const dateLineEnd = boxX + boxW - 12;
-  drawDottedLine(doc, dateLineStart, boxTextY + 1, dateLineEnd, [92, 61, 0]);
+  drawDottedLine(doc, dateLineStart, boxTextY + 1, dateLineEnd, theme.dottedRgb);
   if (trimmedDate) {
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(10.5);
@@ -293,11 +336,10 @@ function renderCertificatePage(
     doc.text(trimmedDate, (dateLineStart + dateLineEnd) / 2, boxTextY, { align: 'center' });
   }
 
-  // CERTIFICATE Heading
+  // Middle Section Heading
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(13.5);
-  doc.setTextColor(15, 52, 92);
-  doc.text('CERTIFICATE', centerX, 83, { align: 'center' });
+  doc.setTextColor(theme.headingRgb[0], theme.headingRgb[1], theme.headingRgb[2]);
+  drawFittedCenteredText(doc, sectionHeading, centerX, 83, pageW - 60, 13.5, 10);
 
   // 2x2 Student Details
   const leftColX = 26;
@@ -324,7 +366,9 @@ function renderCertificatePage(
       { text: trimmedDate, bold: true, underlineDotted: true, minWidth: 26 },
       { text: ' (Date) at ' },
       { text: trimmedVenue, bold: true, underlineDotted: true, minWidth: 52 },
-      { text: ' (Venue) under the Pursurah North Circle.' },
+      {
+        text: circleName ? ` (Venue) under the ${circleName}.` : ' (Venue).',
+      },
     ],
     bodyX,
     120,
@@ -357,15 +401,19 @@ function renderCertificatePage(
   );
 
   // Recognition Italic Line
-  doc.setFont('helvetica', 'italic');
-  doc.setFontSize(10.5);
-  doc.setTextColor(30, 41, 59);
-  doc.text(
-    'Therefore, this certificate is hereby awarded in recognition of his / her achievement.',
-    centerX,
-    Math.min(afterP2Y + 6.5, 165),
-    { align: 'center' },
-  );
+  if (recognitionLine) {
+    doc.setFont('helvetica', 'italic');
+    doc.setTextColor(30, 41, 59);
+    drawFittedCenteredText(
+      doc,
+      recognitionLine,
+      centerX,
+      Math.min(afterP2Y + 6.5, 165),
+      pageW - 44,
+      10.5,
+      8,
+    );
+  }
 
   // Three-Column Signature Block
   const sigLineY = 180;
@@ -373,33 +421,35 @@ function renderCertificatePage(
     {
       cx: 65,
       lineW: 48,
-      title: 'Secretary',
-      subtitle: 'Bhangamora Panchayat Sports Committee',
+      title: template.signatory1Title.trim(),
+      subtitle: template.signatory1Subtitle.trim(),
     },
     {
       cx: centerX,
       lineW: 48,
-      title: 'Working President',
-      subtitle: 'Bhangamora Panchayat Sports Committee',
+      title: template.signatory2Title.trim(),
+      subtitle: template.signatory2Subtitle.trim(),
     },
     {
       cx: 232,
       lineW: 54,
-      title: 'Pradhan, Bhangamora Gram Panchayat',
-      subtitle: 'President, Panchayat Sports Committee',
+      title: template.signatory3Title.trim(),
+      subtitle: template.signatory3Subtitle.trim(),
     },
   ];
 
   for (const col of columns) {
     drawDottedLine(doc, col.cx - col.lineW / 2, sigLineY, col.cx + col.lineW / 2, [51, 65, 85]);
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(9.5);
-    doc.setTextColor(15, 52, 92);
-    doc.text(col.title, col.cx, sigLineY + 5.2, { align: 'center' });
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8);
-    doc.setTextColor(71, 85, 105);
-    doc.text(col.subtitle, col.cx, sigLineY + 9.5, { align: 'center' });
+    if (col.title) {
+      doc.setFont('helvetica', 'bold');
+      doc.setTextColor(theme.headingRgb[0], theme.headingRgb[1], theme.headingRgb[2]);
+      drawFittedCenteredText(doc, col.title, col.cx, sigLineY + 5.2, 74, 9.5, 7);
+    }
+    if (col.subtitle) {
+      doc.setFont('helvetica', 'normal');
+      doc.setTextColor(71, 85, 105);
+      drawFittedCenteredText(doc, col.subtitle, col.cx, sigLineY + 9.5, 74, 8, 6.5);
+    }
   }
 }
 
@@ -414,7 +464,13 @@ function sanitizeFileSlug(value: string): string {
 
 export function downloadCertificatesPdf(
   records: CertificateRecordItem[],
-  options: { venue: string; eventDate: string; year: string; fileName?: string },
+  options: {
+    venue: string;
+    eventDate: string;
+    year: string;
+    template?: CertificateTemplateConfig;
+    fileName?: string;
+  },
 ): void {
   if (records.length === 0) return;
 
@@ -425,11 +481,20 @@ export function downloadCertificatesPdf(
     compress: true,
   });
 
+  const activeTemplate = options.template ?? DEFAULT_CERTIFICATE_TEMPLATE;
+
   records.forEach((record, index) => {
     if (index > 0) {
       doc.addPage('a4', 'landscape');
     }
-    renderCertificatePage(doc, record, options.venue, options.eventDate, options.year);
+    renderCertificatePage(
+      doc,
+      record,
+      options.venue,
+      options.eventDate,
+      options.year,
+      activeTemplate,
+    );
   });
 
   const defaultName =

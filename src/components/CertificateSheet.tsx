@@ -1,4 +1,9 @@
 import { SPORTS_EVENTS } from '../data/events';
+import {
+  DEFAULT_CERTIFICATE_TEMPLATE,
+  getCertificateTheme,
+  type CertificateTemplateConfig,
+} from '../lib/certificateTemplate';
 import type { AgeGroup, EventId, Gender } from '../types/sports';
 
 export interface CertificateRecordItem {
@@ -20,6 +25,7 @@ interface CertificateSheetProps {
   venue: string;
   eventDate: string;
   year?: string;
+  template?: CertificateTemplateConfig;
 }
 
 const POSITION_TEXT: Record<'1st' | '2nd' | '3rd', string> = {
@@ -42,7 +48,9 @@ export function CertificateSheet({
   venue,
   eventDate,
   year = '2026',
+  template = DEFAULT_CERTIFICATE_TEMPLATE,
 }: CertificateSheetProps) {
+  const theme = getCertificateTheme(template.theme);
   const trimmedYear = year.trim() || '2026';
   const trimmedVenue = venue.trim();
   const trimmedDate = eventDate.trim();
@@ -58,6 +66,37 @@ export function CertificateSheet({
     : '';
   const eventDisplay = record ? (SPORTS_EVENTS[record.eventId]?.nameEn ?? record.eventId) : '';
 
+  const orgTitle =
+    template.organizationTitle.trim() || DEFAULT_CERTIFICATE_TEMPLATE.organizationTitle;
+  const compTitle =
+    template.competitionTitle.trim() || DEFAULT_CERTIFICATE_TEMPLATE.competitionTitle;
+  const certTitle =
+    template.certificateTitle.trim() || DEFAULT_CERTIFICATE_TEMPLATE.certificateTitle;
+  const sub1 = template.subtitleLine1.trim();
+  const sub2 = template.subtitleLine2.trim();
+  const sectionHeading =
+    template.sectionHeading.trim() || DEFAULT_CERTIFICATE_TEMPLATE.sectionHeading;
+  const circleName = template.circleName.trim();
+  const recognitionLine = template.recognitionLine.trim();
+
+  const signatories = [
+    {
+      title: template.signatory1Title.trim(),
+      subtitle: template.signatory1Subtitle.trim(),
+      maxWClass: 'max-w-[190px]',
+    },
+    {
+      title: template.signatory2Title.trim(),
+      subtitle: template.signatory2Subtitle.trim(),
+      maxWClass: 'max-w-[190px]',
+    },
+    {
+      title: template.signatory3Title.trim(),
+      subtitle: template.signatory3Subtitle.trim(),
+      maxWClass: 'max-w-[215px]',
+    },
+  ];
+
   return (
     <article
       className="certificate-print-sheet bg-white text-slate-900 w-full min-w-[780px] max-w-[1060px] aspect-[297/210] mx-auto p-3 sm:p-4 shadow-sm flex flex-col print:aspect-auto print:min-w-0 print:max-w-none print:shadow-none print:m-0"
@@ -67,38 +106,78 @@ export function CertificateSheet({
           : 'Official Certificate of Achievement Format'
       }
     >
-      {/* Double gold/ochre official border frame filling Landscape A4 cleanly */}
-      <div className="flex-1 flex flex-col border-[2.5px] border-[#9c6f0b] p-[4px] bg-white">
-        <div className="flex-1 flex flex-col justify-between border-[1.5px] border-[#9c6f0b] px-8 sm:px-12 py-6 sm:py-8 print:px-12 print:py-8">
+      {/* Double official border frame filling Landscape A4 cleanly */}
+      <div
+        className="flex-1 flex flex-col border-[2.5px] p-[4px] bg-white"
+        style={{ borderColor: theme.borderHex }}
+      >
+        <div
+          className="flex-1 flex flex-col justify-between border-[1.5px] px-8 sm:px-12 py-6 sm:py-8 print:px-12 print:py-8"
+          style={{ borderColor: theme.borderHex }}
+        >
           {/* Top Section: Header + Venue/Date Bar */}
           <div>
             <header className="text-center">
-              <h1 className="text-2xl sm:text-[28px] print:text-[28px] font-extrabold uppercase tracking-wide text-[#8e5b00] underline decoration-[#8e5b00] decoration-2 underline-offset-4">
-                BHANGAMORA GRAM PANCHAYAT
+              <h1
+                className="text-2xl sm:text-[28px] print:text-[28px] font-extrabold uppercase tracking-wide underline decoration-2 underline-offset-4"
+                style={{
+                  color: theme.orgTitleHex,
+                  textDecorationColor: theme.orgTitleHex,
+                }}
+              >
+                {orgTitle}
               </h1>
-              <p className="mt-2 text-lg sm:text-[20px] print:text-[20px] font-extrabold uppercase tracking-wide text-[#0f345c]">
-                ANNUAL SPORTS COMPETITION -{trimmedYear}
+              <p
+                className="mt-2 text-lg sm:text-[20px] print:text-[20px] font-extrabold uppercase tracking-wide"
+                style={{ color: theme.headingHex }}
+              >
+                {compTitle} -{trimmedYear}
               </p>
-              <p className="mt-1.5 text-base sm:text-[18px] print:text-[18px] font-extrabold uppercase tracking-wide text-[#a86c00] underline decoration-[#a86c00] decoration-[1.5px] underline-offset-4">
-                CERTIFICATE OF ACHIEVEMENT
+              <p
+                className="mt-1.5 text-base sm:text-[18px] print:text-[18px] font-extrabold uppercase tracking-wide underline decoration-[1.5px] underline-offset-4"
+                style={{
+                  color: theme.accentHex,
+                  textDecorationColor: theme.accentHex,
+                }}
+              >
+                {certTitle}
               </p>
-              <p className="mt-2 text-xs sm:text-[13px] print:text-[13px] text-slate-600 leading-relaxed max-w-2xl mx-auto">
-                (For the Students of Primary and Junior Basic Schools and Shishu Shiksha Kendras
-                <br /> under Bhangamora Gram Panchayat, including Children with Special Needs)
-              </p>
+              {(sub1 || sub2) && (
+                <p className="mt-2 text-xs sm:text-[13px] print:text-[13px] text-slate-600 leading-relaxed max-w-2xl mx-auto">
+                  {sub1}
+                  {sub1 && sub2 && <br />}
+                  {sub2}
+                </p>
+              )}
             </header>
 
-            {/* Venue & Date Gold Box */}
-            <div className="mt-4 border border-[#b3821c] grid grid-cols-2 divide-x divide-[#b3821c]">
-              <div className="px-4 py-2 flex items-baseline justify-center gap-2 text-xs sm:text-sm print:text-sm">
-                <span className="font-bold text-[#614200] shrink-0">Venue:</span>
-                <span className="inline-block min-w-[180px] sm:min-w-[230px] border-b border-dotted border-[#5c3d00] px-2 text-center font-semibold text-slate-900">
+            {/* Venue & Date Box */}
+            <div
+              className="mt-4 border grid grid-cols-2"
+              style={{ borderColor: theme.boxBorderHex }}
+            >
+              <div
+                className="px-4 py-2 flex items-baseline justify-center gap-2 text-xs sm:text-sm print:text-sm border-r"
+                style={{ borderColor: theme.boxBorderHex }}
+              >
+                <span className="font-bold shrink-0" style={{ color: theme.boxLabelHex }}>
+                  Venue:
+                </span>
+                <span
+                  className="inline-block min-w-[180px] sm:min-w-[230px] border-b border-dotted px-2 text-center font-semibold text-slate-900"
+                  style={{ borderColor: theme.dottedHex }}
+                >
                   {trimmedVenue || '\u00A0'}
                 </span>
               </div>
               <div className="px-4 py-2 flex items-baseline justify-center gap-2 text-xs sm:text-sm print:text-sm">
-                <span className="font-bold text-[#614200] shrink-0">Date:</span>
-                <span className="inline-block min-w-[150px] sm:min-w-[190px] border-b border-dotted border-[#5c3d00] px-2 text-center font-semibold text-slate-900">
+                <span className="font-bold shrink-0" style={{ color: theme.boxLabelHex }}>
+                  Date:
+                </span>
+                <span
+                  className="inline-block min-w-[150px] sm:min-w-[190px] border-b border-dotted px-2 text-center font-semibold text-slate-900"
+                  style={{ borderColor: theme.dottedHex }}
+                >
                   {trimmedDate || '\u00A0'}
                 </span>
               </div>
@@ -108,8 +187,11 @@ export function CertificateSheet({
           {/* Middle Section: Certificate Heading + 2x2 Fields + Citation Body */}
           <div className="my-auto py-3">
             <div className="text-center">
-              <h2 className="text-base sm:text-lg print:text-lg font-extrabold uppercase tracking-wider text-[#0f345c]">
-                CERTIFICATE
+              <h2
+                className="text-base sm:text-lg print:text-lg font-extrabold uppercase tracking-wider"
+                style={{ color: theme.headingHex }}
+              >
+                {sectionHeading}
               </h2>
             </div>
 
@@ -164,7 +246,7 @@ export function CertificateSheet({
                 <span className="inline-block min-w-[200px] border-b border-dotted border-slate-700 px-2 text-center font-semibold text-slate-950">
                   {trimmedVenue || '\u00A0'}
                 </span>
-                (Venue) under the Pursurah North Circle .
+                {circleName ? `(Venue) under the ${circleName}.` : '(Venue).'}
               </p>
 
               <p>
@@ -184,44 +266,36 @@ export function CertificateSheet({
                 .
               </p>
 
-              <p className="pt-1 text-center italic text-xs sm:text-[14px] print:text-[14px] text-slate-800">
-                Therefore, this certificate is hereby awarded in recognition of his / her
-                achievement.
-              </p>
+              {recognitionLine && (
+                <p className="pt-1 text-center italic text-xs sm:text-[14px] print:text-[14px] text-slate-800">
+                  {recognitionLine}
+                </p>
+              )}
             </div>
           </div>
 
           {/* Bottom Section: Three-Column Signature Block */}
           <footer className="pt-8 grid grid-cols-3 gap-6 sm:gap-8 text-center px-3">
-            <div className="flex flex-col items-center">
-              <div className="w-full max-w-[190px] border-b border-dotted border-slate-700 h-4" />
-              <p className="mt-2 text-xs sm:text-[13px] print:text-[13px] font-bold text-[#0f345c]">
-                Secretary
-              </p>
-              <p className="mt-0.5 text-[10px] sm:text-[11px] print:text-[11px] text-slate-600 leading-snug">
-                Bhangamora Panchayat Sports Committee
-              </p>
-            </div>
-
-            <div className="flex flex-col items-center">
-              <div className="w-full max-w-[190px] border-b border-dotted border-slate-700 h-4" />
-              <p className="mt-2 text-xs sm:text-[13px] print:text-[13px] font-bold text-[#0f345c]">
-                Working President
-              </p>
-              <p className="mt-0.5 text-[10px] sm:text-[11px] print:text-[11px] text-slate-600 leading-snug">
-                Bhangamora Panchayat Sports Committee
-              </p>
-            </div>
-
-            <div className="flex flex-col items-center">
-              <div className="w-full max-w-[215px] border-b border-dotted border-slate-700 h-4" />
-              <p className="mt-2 text-xs sm:text-[13px] print:text-[13px] font-bold text-[#0f345c]">
-                Pradhan, Bhangamora Gram Panchayat
-              </p>
-              <p className="mt-0.5 text-[10px] sm:text-[11px] print:text-[11px] text-slate-600 leading-snug">
-                President, Panchayat Sports Committee
-              </p>
-            </div>
+            {signatories.map((sig, index) => (
+              <div key={index} className="flex flex-col items-center">
+                <div
+                  className={`w-full ${sig.maxWClass} border-b border-dotted border-slate-700 h-4`}
+                />
+                {sig.title && (
+                  <p
+                    className="mt-2 text-xs sm:text-[13px] print:text-[13px] font-bold"
+                    style={{ color: theme.headingHex }}
+                  >
+                    {sig.title}
+                  </p>
+                )}
+                {sig.subtitle && (
+                  <p className="mt-0.5 text-[10px] sm:text-[11px] print:text-[11px] text-slate-600 leading-snug">
+                    {sig.subtitle}
+                  </p>
+                )}
+              </div>
+            ))}
           </footer>
         </div>
       </div>

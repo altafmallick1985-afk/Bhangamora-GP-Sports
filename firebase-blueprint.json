@@ -574,6 +574,57 @@
         }
       },
       "required": ["salt", "hash", "updatedByUid", "updatedAt"]
+    },
+    "CertificateTemplate": {
+      "title": "CertificateTemplate",
+      "description": "Customizable certificate headings, subtitles, circle name, closing statement, three-column signatories, and color theme.",
+      "type": "object",
+      "properties": {
+        "organizationTitle": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "competitionTitle": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "certificateTitle": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "subtitleLine1": { "type": "string", "minLength": 0, "maxLength": 180 },
+        "subtitleLine2": { "type": "string", "minLength": 0, "maxLength": 180 },
+        "sectionHeading": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "circleName": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "recognitionLine": { "type": "string", "minLength": 0, "maxLength": 220 },
+        "signatory1Title": { "type": "string", "minLength": 0, "maxLength": 100 },
+        "signatory1Subtitle": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "signatory2Title": { "type": "string", "minLength": 0, "maxLength": 100 },
+        "signatory2Subtitle": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "signatory3Title": { "type": "string", "minLength": 0, "maxLength": 100 },
+        "signatory3Subtitle": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "theme": {
+          "type": "string",
+          "enum": ["classic-gold", "royal-navy", "emerald-crest", "maroon-heritage"]
+        },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "organizationTitle",
+        "competitionTitle",
+        "certificateTitle",
+        "subtitleLine1",
+        "subtitleLine2",
+        "sectionHeading",
+        "circleName",
+        "recognitionLine",
+        "signatory1Title",
+        "signatory1Subtitle",
+        "signatory2Title",
+        "signatory2Subtitle",
+        "signatory3Title",
+        "signatory3Subtitle",
+        "theme",
+        "updatedByUid",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -608,6 +659,10 @@
     "/admin_panel_lock/{lockId}": {
       "schema": { "$ref": "#/entities/AdminPanelLock" },
       "description": "Admin-only salted password hashes for Admin Panel ('panel' PBKDF2-SHA256, plus legacy 'default'/'login')."
+    },
+    "/certificate_templates/{templateId}": {
+      "schema": { "$ref": "#/entities/CertificateTemplate" },
+      "description": "Editable official certificate layout template ('default') managed by authorized admins."
     },
     "/chest_counters/{levelId}": {
       "schema": { "$ref": "#/entities/ChestCounter" },

@@ -285,6 +285,44 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidCertificateTemplate(data) {
+      return data.keys().hasAll([
+          'organizationTitle', 'competitionTitle', 'certificateTitle',
+          'subtitleLine1', 'subtitleLine2', 'sectionHeading',
+          'circleName', 'recognitionLine',
+          'signatory1Title', 'signatory1Subtitle',
+          'signatory2Title', 'signatory2Subtitle',
+          'signatory3Title', 'signatory3Subtitle',
+          'theme', 'updatedByUid', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'organizationTitle', 'competitionTitle', 'certificateTitle',
+          'subtitleLine1', 'subtitleLine2', 'sectionHeading',
+          'circleName', 'recognitionLine',
+          'signatory1Title', 'signatory1Subtitle',
+          'signatory2Title', 'signatory2Subtitle',
+          'signatory3Title', 'signatory3Subtitle',
+          'theme', 'updatedByUid', 'updatedAt'
+        ])
+        && data.organizationTitle is string && data.organizationTitle.size() >= 1 && data.organizationTitle.size() <= 140
+        && data.competitionTitle is string && data.competitionTitle.size() >= 1 && data.competitionTitle.size() <= 140
+        && data.certificateTitle is string && data.certificateTitle.size() >= 1 && data.certificateTitle.size() <= 120
+        && data.subtitleLine1 is string && data.subtitleLine1.size() <= 180
+        && data.subtitleLine2 is string && data.subtitleLine2.size() <= 180
+        && data.sectionHeading is string && data.sectionHeading.size() >= 1 && data.sectionHeading.size() <= 64
+        && data.circleName is string && data.circleName.size() <= 120
+        && data.recognitionLine is string && data.recognitionLine.size() <= 220
+        && data.signatory1Title is string && data.signatory1Title.size() <= 100
+        && data.signatory1Subtitle is string && data.signatory1Subtitle.size() <= 120
+        && data.signatory2Title is string && data.signatory2Title.size() <= 100
+        && data.signatory2Subtitle is string && data.signatory2Subtitle.size() <= 120
+        && data.signatory3Title is string && data.signatory3Title.size() <= 100
+        && data.signatory3Subtitle is string && data.signatory3Subtitle.size() <= 120
+        && data.theme in ['classic-gold', 'royal-navy', 'emerald-crest', 'maroon-heritage']
+        && isValidId(data.updatedByUid)
+        && data.updatedAt is timestamp;
+    }
+
     // -------------------------------------------------------------------------
     // /admins/{adminId} — PII Isolated Admin Registry
     // -------------------------------------------------------------------------
@@ -503,6 +541,39 @@ service cloud.firestore {
         && isAdmin()
         && incoming().diff(existing()).affectedKeys().hasOnly(['salt', 'hash', 'updatedByUid', 'updatedAt']);
       allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // /certificate_templates/{templateId} — Editable Certificate Template Config
+    // Non-PII layout config ('default'); readable by get, writable strictly by verified admins.
+    // -------------------------------------------------------------------------
+    match /certificate_templates/{templateId} {
+      allow get: if isValidId(templateId) && templateId == 'default';
+      allow list: if false;
+      allow create: if isVerified()
+        && isValidId(templateId)
+        && templateId == 'default'
+        && isValidCertificateTemplate(incoming())
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isVerified()
+        && isValidId(templateId)
+        && templateId == 'default'
+        && isValidCertificateTemplate(incoming())
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time
+        && isAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'organizationTitle', 'competitionTitle', 'certificateTitle',
+          'subtitleLine1', 'subtitleLine2', 'sectionHeading',
+          'circleName', 'recognitionLine',
+          'signatory1Title', 'signatory1Subtitle',
+          'signatory2Title', 'signatory2Subtitle',
+          'signatory3Title', 'signatory3Subtitle',
+          'theme', 'updatedByUid', 'updatedAt'
+        ]);
+      allow delete: if isVerified() && isValidId(templateId) && templateId == 'default' && isAdmin();
     }
 
     // -------------------------------------------------------------------------

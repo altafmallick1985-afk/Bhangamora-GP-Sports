@@ -62,6 +62,13 @@ import {
 } from '../lib/chestNumber';
 import { downloadCertificatesPdf } from '../lib/certificatePdf';
 import {
+  DEFAULT_CERTIFICATE_TEMPLATE,
+  loadCertificateTemplate,
+  saveCertificateTemplate,
+  templatesAreEqual,
+  type CertificateTemplateConfig,
+} from '../lib/certificateTemplate';
+import {
   downloadOfficialTablePdf,
   triggerPrintWithPdfFallback,
 } from '../lib/printSheetPdf';
@@ -74,6 +81,7 @@ import {
 import { AdminPanelPasswordGate } from './AdminPanelPasswordGate';
 import { AdminPanelSection } from './AdminPanelSection';
 import { CertificateSheet, type CertificateRecordItem } from './CertificateSheet';
+import { CertificateTemplateEditor } from './CertificateTemplateEditor';
 import type {
   AdminSection,
   AgeGroup,
@@ -246,6 +254,16 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
   const [selectedCertKey, setSelectedCertKey] = useState<string | null>(null);
   const [printCertMode, setPrintCertMode] = useState<'single' | 'all'>('single');
   const certPreviewRef = useRef<HTMLDivElement | null>(null);
+
+  // Editable Certificate Template (saved in Firestore /certificate_templates/default)
+  const [certTemplate, setCertTemplate] = useState<CertificateTemplateConfig>({
+    ...DEFAULT_CERTIFICATE_TEMPLATE,
+  });
+  const [savedCertTemplate, setSavedCertTemplate] = useState<CertificateTemplateConfig>({
+    ...DEFAULT_CERTIFICATE_TEMPLATE,
+  });
+  const [showCertTemplateEditor, setShowCertTemplateEditor] = useState<boolean>(false);
+  const [savingCertTemplate, setSavingCertTemplate] = useState<boolean>(false);
 
   useEffect(() => {
     const handleAfterPrint = () => {
@@ -493,11 +511,12 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
 
     setLoadingData(true);
     try {
-      const [partSnap, subSnap, resSnap, settingsSnap] = await Promise.all([
+      const [partSnap, subSnap, resSnap, settingsSnap, loadedTemplate] = await Promise.all([
         getDocs(query(collection(db, partPath), limit(1000))),
         getDocs(query(collection(db, subPath), limit(200))),
         getDocs(query(collection(db, resPath), limit(200))),
         getDoc(doc(db, 'settings', 'competition')),
+        loadCertificateTemplate(),
       ]);
 
       setParticipants(mapParticipantDocs(partSnap.docs));
@@ -505,6 +524,8 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
       setResults(mapResultDocs(resSnap.docs));
       setParticipantsSynced(true);
       setSubmissionsSynced(true);
+      setCertTemplate(loadedTemplate);
+      setSavedCertTemplate(loadedTemplate);
 
       if (settingsSnap.exists()) {
         const cfg = settingsSnap.data();
@@ -1125,6 +1146,7 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
         venue: certVenue,
         eventDate: certDate,
         year: certYear.trim() || '2026',
+        template: certTemplate,
       });
       setFeedback({
         tone: 'success',
@@ -1187,6 +1209,7 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
           venue: certVenue,
           eventDate: certDate,
           year: certYear.trim() || '2026',
+          template: certTemplate,
         });
         setFeedback({
           tone: 'success',
@@ -1432,6 +1455,47 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
     certYear.trim() !== savedCertConfig.year ||
     certVenue.trim() !== savedCertConfig.venue ||
     certDate.trim() !== savedCertConfig.date;
+
+  const hasUnsavedCertTemplate = !templatesAreEqual(certTemplate, savedCertTemplate);
+
+  const handleSaveCertificateTemplate = async () => {
+    if (!user) return;
+    setFeedback(null);
+    if (!certTemplate.organizationTitle.trim() || !certTemplate.competitionTitle.trim()) {
+      setFeedback({
+        tone: 'error',
+        text: 'Organization Title and Competition Title cannot be empty.',
+      });
+      return;
+    }
+
+    setSavingCertTemplate(true);
+    try {
+      const saved = await saveCertificateTemplate(certTemplate, user.uid);
+      setCertTemplate(saved);
+      setSavedCertTemplate(saved);
+      setFeedback({
+        tone: 'success',
+        text: 'Certificate template saved! All certificate previews, prints, and PDF downloads will now use your updated template.',
+      });
+    } catch (error) {
+      setFeedback({
+        tone: 'error',
+        text:
+          error instanceof Error ? error.message : 'Failed to save Certificate Template settings.',
+      });
+    } finally {
+      setSavingCertTemplate(false);
+    }
+  };
+
+  const handleResetCertificateTemplate = () => {
+    setCertTemplate({ ...DEFAULT_CERTIFICATE_TEMPLATE });
+    setFeedback({
+      tone: 'success',
+      text: 'Official default template loaded into the editor. Click Save Template to apply it permanently.',
+    });
+  };
 
   const handleSaveCertificateSettings = async (e?: React.FormEvent) => {
     e?.preventDefault();
@@ -3440,6 +3504,26 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
                     <div className="flex flex-wrap items-center gap-2.5 shrink-0">
                       <button
                         type="button"
+                        onClick={() => setShowCertTemplateEditor((prev) => !prev)}
+                        className={`inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[42px] text-xs sm:text-sm font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
+                          showCertTemplateEditor
+                            ? 'bg-orange-600 text-white border-orange-600 hover:bg-orange-500'
+                            : 'bg-orange-50 text-orange-800 border-orange-200 hover:bg-orange-100'
+                        }`}
+                      >
+                        <Pencil className="w-4 h-4 shrink-0" />
+                        <span>
+                          {showCertTemplateEditor ? 'Hide Template Editor' : 'Edit Template'}
+                        </span>
+                        {hasUnsavedCertTemplate && !showCertTemplateEditor && (
+                          <span
+                            className="w-2 h-2 rounded-full bg-orange-600"
+                            aria-label="Unsaved template changes"
+                          />
+                        )}
+                      </button>
+                      <button
+                        type="button"
                         disabled={filteredCertificateRecords.length === 0}
                         onClick={() => handleDownloadCertificatesPdf('all')}
                         className="inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[42px] text-xs sm:text-sm font-semibold text-slate-900 bg-white hover:bg-slate-100 border border-slate-300 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
@@ -3787,6 +3871,43 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
                 )}
               </section>
 
+              {/* Certificate Template Editor Panel (Screen Only) */}
+              {showCertTemplateEditor && (
+                <CertificateTemplateEditor
+                  value={certTemplate}
+                  hasUnsavedChanges={hasUnsavedCertTemplate}
+                  saving={savingCertTemplate}
+                  onChange={setCertTemplate}
+                  onSave={handleSaveCertificateTemplate}
+                  onResetDefaults={handleResetCertificateTemplate}
+                  onClose={() => setShowCertTemplateEditor(false)}
+                />
+              )}
+
+              {/* Live Template Preview when editing template before any winners are saved */}
+              {showCertTemplateEditor && !activeCertificateRecord && (
+                <section className="bg-white border border-slate-200 rounded-xl overflow-hidden print:hidden">
+                  <div className="px-6 py-4 border-b border-slate-200 bg-slate-50">
+                    <h3 className="text-base font-semibold text-slate-900">
+                      Live Certificate Template Preview (Landscape A4)
+                    </h3>
+                    <p className="mt-0.5 text-xs text-slate-600">
+                      Previewing your customized template layout. Student, event, and position
+                      fields fill automatically once official results are saved.
+                    </p>
+                  </div>
+                  <div className="p-4 sm:p-6 lg:p-8 bg-slate-100/70 overflow-x-auto">
+                    <CertificateSheet
+                      record={null}
+                      venue={certVenue}
+                      eventDate={certDate}
+                      year={certYear.trim() || '2026'}
+                      template={certTemplate}
+                    />
+                  </div>
+                </section>
+              )}
+
               {/* Official Landscape A4 Final Certificate Preview (Only Shown for Saved Winners) */}
               {activeCertificateRecord && (
                 <section
@@ -3837,6 +3958,7 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
                       venue={certVenue}
                       eventDate={certDate}
                       year={certYear.trim() || '2026'}
+                      template={certTemplate}
                     />
                   </div>
                 </section>
@@ -3852,6 +3974,7 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
                         venue={certVenue}
                         eventDate={certDate}
                         year={certYear.trim() || '2026'}
+                        template={certTemplate}
                       />
                     </div>
                   ))}
